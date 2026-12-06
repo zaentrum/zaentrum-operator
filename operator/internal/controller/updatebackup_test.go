@@ -371,8 +371,7 @@ func TestRC12DuringARestoreTheUpdateWaits(t *testing.T) {
 }
 
 // R.C12: no backup before an update where the tag does not change, where it is
-// a new install's first version, where the platform makes no backups, and on
-// the all-in-one image.
+// a new install's first version, and where the platform makes no backups.
 func TestRC12WhereNoBackupIsMadeBeforeAnUpdate(t *testing.T) {
 	applied := func(t *testing.T, e *platformEnv) {
 		t.Helper()
@@ -392,13 +391,6 @@ func TestRC12WhereNoBackupIsMadeBeforeAnUpdate(t *testing.T) {
 			z.Spec.Databases.External.Host = "postgres.example.com"
 			z.Spec.Databases.External.SSLMode = "require"
 		}))
-	})
-	t.Run("the all-in-one image", func(t *testing.T) {
-		selfEnv(t)
-		t.Setenv(envInstallSource, string(zaentrumv1alpha1.InstallSourceAppliance))
-		e := newUpdatePlatform(t, nil, managerPod("ghcr.io/zaentrum/operator:v0.4.0"), managerDeployment())
-		require.Equal(t, zaentrumv1alpha1.InstallSourceAppliance, e.zaentrum().Status.Controller.Source)
-		applied(t, e)
 	})
 	t.Run("a new install's first version", func(t *testing.T) {
 		z := verifyCR()
@@ -961,42 +953,42 @@ func TestRC12AStopCountsOnlyWhereTheOperatorStoppedTheBackup(t *testing.T) {
 	})
 }
 
-// R.C12: whether the operator is the one-machine install's goes by the install
-// source it last read of itself: a pass that cannot read its own pod changes
-// nothing of it, an operator that starts again goes by the one the status
-// keeps, and one never read is a cluster install's.
-func TestRC12TheOneMachineCheckGoesByTheSourceLastRead(t *testing.T) {
+// R.C12 (issue #32): on the one-machine install an update waits for a backup
+// of the version that runs, as on a cluster: no updater there keeps a copy of
+// the databases yet. So it does whether the operator read its install source
+// of its own pod on this pass or, started again, finds it in the status.
+func TestRC12OnOneMachineAnUpdateWaitsForABackupToo(t *testing.T) {
 	ctx := context.Background()
-	appliance := func(t *testing.T, objs ...client.Object) *platformEnv {
+	appliance := func(t *testing.T) *platformEnv {
+		t.Helper()
 		selfEnv(t)
 		t.Setenv(envInstallSource, string(zaentrumv1alpha1.InstallSourceAppliance))
-		return newUpdatePlatform(t, nil, objs...)
-	}
-	t.Run("a pass that cannot read its own pod", func(t *testing.T) {
-		e := appliance(t, managerPod("ghcr.io/zaentrum/operator:v0.4.0"), managerDeployment())
+		e := newUpdatePlatform(t, nil, managerPod("ghcr.io/zaentrum/operator:v0.4.0"), managerDeployment())
 		require.Equal(t, zaentrumv1alpha1.InstallSourceAppliance, e.zaentrum().Status.Controller.Source)
-		require.NoError(t, e.c.Delete(ctx, managerPod("ghcr.io/zaentrum/operator:v0.4.0")))
+		return e
+	}
+	waitsForItsBackup := func(t *testing.T, e *platformEnv) {
+		t.Helper()
+		job, _ := e.heldBackUpdate()
+		z := e.zaentrum()
+		assert.Equal(t, "v0.4.0", z.Status.CurrentVersion, "the update waits for the backup")
+		assert.Equal(t, "v0.4.0", e.runs())
+		assert.Equal(t, "v0.5.0", z.Status.AvailableUpdate, "the version that waits")
+		assert.Equal(t, "v0.4.0", e.job(job).Annotations[annotationBackupBeforeUpdate], "a backup of the version that runs")
+		e.endBackup(job, 0, okSummary)
 		e.pass()
-		require.Equal(t, zaentrumv1alpha1.InstallSourceUnknown, e.zaentrum().Status.Controller.Source)
-		e.updateTo("v0.5.0")
-		e.pass()
-		assert.Equal(t, "v0.5.0", e.zaentrum().Status.CurrentVersion, "applied at once")
-		assert.Empty(t, e.beforeUpdate())
+		assert.Equal(t, "v0.5.0", e.zaentrum().Status.CurrentVersion, "applied once the backup has ended")
+		assert.Equal(t, "v0.5.0", e.runs())
+		assert.Equal(t, goodSet+"; made before the update to v0.5.0", e.backupCondition().Message)
+	}
+	t.Run("the source read of its own pod", func(t *testing.T) {
+		waitsForItsBackup(t, appliance(t))
 	})
-	t.Run("an operator that starts again", func(t *testing.T) {
-		e := appliance(t, managerPod("ghcr.io/zaentrum/operator:v0.4.0"), managerDeployment())
+	t.Run("the source the status keeps, after a restart", func(t *testing.T) {
+		e := appliance(t)
 		require.NoError(t, e.c.Delete(ctx, managerPod("ghcr.io/zaentrum/operator:v0.4.0")))
 		e.restart()
-		e.updateTo("v0.5.0")
-		e.pass()
-		assert.Equal(t, "v0.5.0", e.zaentrum().Status.CurrentVersion, "the status keeps the source read before")
-	})
-	t.Run("never read", func(t *testing.T) {
-		e := appliance(t)
-		require.Equal(t, zaentrumv1alpha1.InstallSourceUnknown, e.zaentrum().Status.Controller.Source)
-		e.updateTo("v0.5.0")
-		e.pass()
-		assert.Equal(t, "v0.4.0", e.zaentrum().Status.CurrentVersion, "a cluster install's: it waits for a backup")
+		waitsForItsBackup(t, e)
 	})
 }
 

@@ -83,10 +83,7 @@ type ZaentrumReconciler struct {
 	OpenShift *bool
 	// unserved holds, for a kind the prune lists, when the cluster last said
 	// it does not serve it (prune.go).
-	unserved map[schema.GroupKind]time.Time
-	// source is the install source this operator last read of itself
-	// (self.go).
-	source    zaentrumv1alpha1.InstallSource
+	unserved  map[schema.GroupKind]time.Time
 	clusterMu sync.Mutex
 
 	// askedBackups holds, for each platform, what this operator remembers of

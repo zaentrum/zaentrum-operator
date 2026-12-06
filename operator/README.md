@@ -83,7 +83,8 @@ after 30 minutes is stopped, and the update is applied once it no longer runs,
 35 minutes after it was first held back at the latest; a backup that still
 runs then is stopped as the update is applied, or on the first pass after
 that can see it. No backup starts while a pod of one before it still runs.
-Not on the all-in-one image.
+This holds on the all-in-one image too, which has no updater yet that keeps a
+copy of the databases.
 [Below](#backups-of-the-bundled-postgres-specbackup), under *Before an
 update*, is how.
 
@@ -734,14 +735,12 @@ holds `watch`.
 differs from `status.currentVersion`, both set. New images under the same tag
 (an install that follows `latest`), another operator, another image for the
 identity provider and a new install's first version are applied at once, as
-before. Where the pass renders the CronJob and the operator is not the
-all-in-one image's (`appliance`, whose updater keeps a copy of the databases'
-files itself: the operator goes by the install source it last read of itself,
-before it has read one by the one `status.controller.source` keeps, and one
-never read counts as a cluster install's), the operator holds the update
+before. Where the pass renders the CronJob, the operator holds the update
 back: the platform goes on running the version it runs, so that the backup is
 of that version, `status.currentVersion` stays, `status.availableUpdate` names
-the version that waits, and the CronJob is suspended. With no CronJob in the
+the version that waits, and the CronJob is suspended. The all-in-one image is
+no exception: no updater there keeps a copy of the databases' files yet, so
+this backup is the only one made before its update. With no CronJob in the
 render (backups off, external databases) the update is applied at once, also
 while a backup Job still runs.
 

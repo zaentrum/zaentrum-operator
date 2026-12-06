@@ -22,13 +22,13 @@ import (
 // status.currentVersion, both set. New images under the same tag, another
 // operator, another image for the identity provider and a new install's first
 // version are applied as before, without a backup first. Before the operator
-// applies another version, where this pass renders the backups' CronJob and
-// the operator is not the one-machine install's (onAppliance; its updater
-// keeps a copy of the databases itself), it holds the update back: the render
-// keeps the version that runs, so that the backup is of that version,
-// status.availableUpdate names the version that waits, and the backups'
-// schedule stands still (backupScheduleHeld). During a restore the update
-// waits for the restore to end, and the count starts then.
+// applies another version, where this pass renders the backups' CronJob, it
+// holds the update back: the render keeps the version that runs, so that the
+// backup is of that version, status.availableUpdate names the version that
+// waits, and the backups' schedule stands still (backupScheduleHeld). During a
+// restore the update waits for the restore to end, and the count starts then.
+// The one-machine install is held back too: no updater there keeps a copy of
+// the databases yet, so this backup is the only one before its update.
 //
 // The count starts when the operator first holds the update back, whatever it
 // can read then, and it is kept on the cluster: from that pass until the
@@ -201,7 +201,7 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 func (r *ZaentrumReconciler) planUpdateBackup(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, target, restoreDump string) updateBackup {
 	from := z.Status.CurrentVersion
 	rec := r.cronRecord(ctx, z)
-	if target == "" || from == "" || target == from || r.onAppliance(z) {
+	if target == "" || from == "" || target == from {
 		return r.settleMoved(ctx, z, from, rec)
 	}
 	u := updateBackup{from: from, to: target, hold: true}
@@ -699,18 +699,6 @@ func (r *ZaentrumReconciler) forgetUpdate(z *zaentrumv1alpha1.Zaentrum) {
 func (r *ZaentrumReconciler) updatePending(ctx context.Context, z *zaentrumv1alpha1.Zaentrum) bool {
 	from := z.Status.CurrentVersion
 	return from != "" && (r.asked(z).updateFrom == from || r.cronRecord(ctx, z).from == from)
-}
-
-// onAppliance says whether this operator is the one-machine install's: by the
-// install source it last read of itself (controllerReport), or, before it has
-// read one, by the one the status keeps from a reading. One never read is a
-// cluster install's.
-func (r *ZaentrumReconciler) onAppliance(z *zaentrumv1alpha1.Zaentrum) bool {
-	source := r.readSource()
-	if source == "" && z.Status.Controller != nil && z.Status.Controller.Source != zaentrumv1alpha1.InstallSourceUnknown {
-		source = z.Status.Controller.Source
-	}
-	return source == zaentrumv1alpha1.InstallSourceAppliance
 }
 
 // updateEnding is what the Backup condition's sentence ends with while an
