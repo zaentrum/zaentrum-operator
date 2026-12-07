@@ -2,8 +2,12 @@ package controller
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"sort"
 	"strings"
@@ -61,6 +65,11 @@ const (
 	// zaentrum-people client's secret, and the token account deletion is
 	// called with between chino-api and portal-api.
 	peopleSecretName = "zaentrum-people"
+
+	// passSecretName holds the key portal-api signs an addon's passes with
+	// (chino, chapter 19, 19.4.2), under passKeyName.
+	passSecretName = "zaentrum-portal-pass"
+	passKeyName    = "key"
 )
 
 // alnum is what a generated value is made of: it travels unescaped through a
@@ -113,6 +122,21 @@ func signingKey() ([]byte, error) {
 	return []byte(base64.StdEncoding.EncodeToString(key)), nil
 }
 
+// passKey is an ECDSA key on P-256, in PEM, PKCS #8 (PRIVATE KEY): the key
+// portal-api signs an addon's passes with (ES256), and whose public half it
+// publishes for the addons to check a pass against.
+func passKey() ([]byte, error) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+
 // platformSecrets are the Secrets the chart's workloads reference by name.
 // The published values are those of the chart's templates/secrets.yaml, of
 // deploy/base and of the operator's templates before the chart.
@@ -126,6 +150,14 @@ var platformSecrets = []platformSecret{
 			"ZGV2LW9ubHktY2hhbmdlLW1lLXN0cmVhbS1zaWduaW5nLWtleQ==",
 			"ZGV2LW9ubHktY2hhbmdlLW1lLW5vdC1mb3ItcHJvZCE=",
 		}},
+	}},
+	// The key portal-api signs an addon's passes with: every replica reads it,
+	// mounted, so a key replaced here reaches a running one. Nothing else
+	// holds it: an addon reads its public half from portal-api again when it
+	// meets a key it doesn't know, so deleting the Secret replaces it, and the
+	// operator makes a new one.
+	{name: passSecretName, keys: []secretKey{
+		{name: passKeyName, make: passKey},
 	}},
 	// The live worker's bearer token: chino-stream sends it, the worker asks
 	// for it on its /v1/ API, so no other pod of the cluster has the library

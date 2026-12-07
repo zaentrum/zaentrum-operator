@@ -375,13 +375,15 @@ applied, and once:
 |---|---|---|
 | `zaentrum-db` | `user` (`zaentrum`), `password` | the bundled Postgres's superuser |
 | `zaentrum-stream-signing` | `key` | 32 random bytes, base64 |
+| `zaentrum-portal-pass` | `key` | an ECDSA key on P-256, PKCS #8 in PEM: the key portal-api signs an addon's passes with ([below](#the-pass-key)) |
 | `zaentrum-keycloak` | `client-secret` | the `zaentrum-manager` client (bundled identity) |
 | `zaentrum-keycloak-admin` | `username` (`admin`), `password`, `realm-admin-password` | the master realm's bootstrap admin; the first administrator's one-time password (bundled identity) |
 | `zaentrum-demo-user` | `password` | the realm import's `${DEMO_USER_PASSWORD}` (bundled identity) |
 | `zaentrum-people` | `client-secret`, `deletion-token` | the `zaentrum-people` client, which portal-api manages the realm's people with; the token chino-api and portal-api delete an account with ([below](#people-and-their-rights)) (bundled identity) |
 | `zaentrum-live-worker` | `token` | the live worker's bearer token, which chino-stream sends ([below](#live-encodes-specliveworker)) (with `spec.liveWorker.enabled`) |
 
-Every value comes from `crypto/rand` and is alphanumeric. Each Secret is owned
+Every value comes from `crypto/rand` and is alphanumeric, but for the pass key,
+which is a key in PEM. Each Secret is owned
 by the Zaentrum (it goes with the platform) and labelled
 `zaentrum.io/generated=true`. Nothing in one is ever rotated by a reconcile: a
 key that went missing is filled in, a value that is there stays, because it
@@ -435,6 +437,33 @@ kubectl -n $ns rollout restart deploy -l 'app!=postgres'
 
 With `secrets.external` (the demo, beta) the operator makes, reads and reports
 none of them.
+
+#### The pass key
+
+portal-api hands an addon a pass of its own, never the person's token, for
+each call it makes at the addon for what the addon adds to the apps
+([chino, chapter 19](https://github.com/zaentrum/zaentrum/blob/main/spec/chino/addons.md#1942-the-pass)).
+It signs the pass with the key in `zaentrum-portal-pass`, which the chart
+mounts into every replica at `/var/run/secrets/zaentrum/pass`
+(`PORTAL_PASS_KEY_FILE`), optionally: without the Secret portal-api starts,
+and signs no pass. An addon checks a pass against the public half, which
+portal-api answers at `/api/portal/pass/keys`.
+
+Nothing else holds the key, so replacing it is deleting it: the operator
+makes a new one, and each replica takes it up within about a minute, as the
+mounted file changes. The key before stays in the set portal-api answers for
+a day, so that a pass made with it is still checked:
+
+```sh
+kubectl -n zaentrum delete secret zaentrum-portal-pass
+```
+
+With `secrets.external`, make it yourself, as an ECDSA key on P-256 in PEM:
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > key
+kubectl -n zaentrum create secret generic zaentrum-portal-pass --from-file=key
+```
 
 ### Optional Secrets you provide
 
@@ -931,7 +960,9 @@ again.
   `zaentrum-keycloak-admin` (the bootstrap admin, whose password the restored
   master realm also holds), `zaentrum-demo-user`, `zaentrum-people` (the
   `zaentrum-people` client's secret, which the realm Job sets again, and the
-  account deletion token) and `zaentrum-stream-signing`.
+  account deletion token) and `zaentrum-stream-signing`. The pass key,
+  `zaentrum-portal-pass`, needs no keeping: a new install signs with a new
+  one, and an addon reads its public half again.
   Restoring into the install that made the dump needs
   none of them; restoring into a new one — another cluster, a re-created
   appliance — needs those it had. Keep them once, somewhere safe, as you would

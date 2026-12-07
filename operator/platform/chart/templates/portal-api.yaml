@@ -180,6 +180,10 @@ spec:
         - name: PORTAL_PUBLIC_URL
           value: {{ include "z.publicURL" . | quote }}
 {{- end }}
+        # The key portal-api signs an addon's passes with (chino, chapter 19,
+        # 19.4.2), as the volume pass-key below mounts it.
+        - name: PORTAL_PASS_KEY_FILE
+          value: /var/run/secrets/zaentrum/pass/key
         # Kafka event tap for the admin debug console (read-only tail + topology).
 {{ include "z.kafkaEnv" . | indent 8 }}
         livenessProbe:
@@ -197,10 +201,19 @@ spec:
         resources:
           requests: { cpu: 20m, memory: 32Mi }
           limits: { cpu: 200m, memory: 128Mi }
-{{- if and (eq .Values.eventStreaming.mode "external") .Values.eventStreaming.certSecret }}
         volumeMounts:
+        # The Secret zaentrum-portal-pass, mounted rather than read into the
+        # environment, so that a key replaced there reaches a running
+        # portal-api, which reads the file again every half minute. Optional:
+        # without it portal-api starts and signs no pass.
+        - { name: pass-key, mountPath: /var/run/secrets/zaentrum/pass, readOnly: true }
+{{- if and (eq .Values.eventStreaming.mode "external") .Values.eventStreaming.certSecret }}
         - { name: kafka-cert, mountPath: /etc/kafka-cert, readOnly: true }
+{{- end }}
       volumes:
+      - name: pass-key
+        secret: { secretName: zaentrum-portal-pass, optional: true }
+{{- if and (eq .Values.eventStreaming.mode "external") .Values.eventStreaming.certSecret }}
       - name: kafka-cert
         secret: { secretName: {{ .Values.eventStreaming.certSecret | quote }} }
 {{- end }}

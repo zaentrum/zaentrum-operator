@@ -46,7 +46,7 @@ func secretsCond(z *zaentrumv1alpha1.Zaentrum) *metav1.Condition {
 	return meta.FindStatusCondition(z.Status.Conditions, condTypeSecretsGenerated)
 }
 
-var bundledSecrets = []string{"zaentrum-db", "zaentrum-stream-signing", "zaentrum-keycloak", "zaentrum-keycloak-admin", "zaentrum-demo-user", peopleSecretName}
+var bundledSecrets = []string{"zaentrum-db", "zaentrum-stream-signing", passSecretName, "zaentrum-keycloak", "zaentrum-keycloak-admin", "zaentrum-demo-user", peopleSecretName}
 
 func isAlnum(s string) bool {
 	for _, r := range s {
@@ -214,7 +214,7 @@ func TestSecretsWithExternalIdentity(t *testing.T) {
 	cond := secretsCond(z)
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionTrue, cond.Status)
-	assert.Equal(t, "the operator keeps zaentrum-db, zaentrum-stream-signing", cond.Message)
+	assert.Equal(t, "the operator keeps zaentrum-db, zaentrum-stream-signing, zaentrum-portal-pass", cond.Message)
 }
 
 // An install made from an earlier chart keeps the values that chart shipped to

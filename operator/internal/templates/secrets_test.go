@@ -139,7 +139,7 @@ func TestChartSecretsOnlyWhereTheChartMakesThem(t *testing.T) {
 			names = append(names, o.GetName())
 		}
 	}
-	assert.Equal(t, []string{"zaentrum-db", "zaentrum-stream-signing"}, names)
+	assert.Equal(t, []string{"zaentrum-db", "zaentrum-stream-signing", "zaentrum-portal-pass"}, names)
 
 	for _, z := range []string{"self-host", "demo"} {
 		cr := base("zaentrum")

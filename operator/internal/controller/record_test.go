@@ -176,12 +176,12 @@ func TestRC10WithExternalSecretsEveryOneOfThePlatformsIsNamed(t *testing.T) {
 	r := &ZaentrumReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(z).Build(), Scheme: s}
 	rec := r.backupRecord(context.Background(), z, "v0.5.1")
 	assert.Equal(t, []string{"zaentrum-db", "zaentrum-demo-user", "zaentrum-keycloak", "zaentrum-keycloak-admin",
-		"zaentrum-live-worker", "zaentrum-people", "zaentrum-stream-signing"}, rec.Secrets)
+		"zaentrum-live-worker", "zaentrum-people", "zaentrum-portal-pass", "zaentrum-stream-signing"}, rec.Secrets)
 	assert.NotContains(t, rec.Secrets, templates.VerifySecretName, "the check's account is the operator's own")
 
 	z.Spec.Identity.Mode = zaentrumv1alpha1.IdentityExternal
 	z.Spec.LiveWorker.Enabled = false
-	assert.Equal(t, []string{"zaentrum-db", "zaentrum-stream-signing"}, r.backupRecord(context.Background(), z, "v0.5.1").Secrets,
+	assert.Equal(t, []string{"zaentrum-db", "zaentrum-portal-pass", "zaentrum-stream-signing"}, r.backupRecord(context.Background(), z, "v0.5.1").Secrets,
 		"only those the platform reads")
 
 	z.Spec.Secrets.External = false
