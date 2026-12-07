@@ -454,11 +454,21 @@ portal-api answers at `/api/portal/pass/keys`.
 Nothing else holds the key, so replacing it is deleting it: the operator
 makes a new one, and each replica takes it up within about a minute, as the
 mounted file changes. The key before stays in the set portal-api answers for
-a day, so that a pass made with it is still checked:
+ten minutes, so that a pass made with it is still checked. The file is mode
+0440, read by portal-api's group (65532 off OpenShift; the group the SCC
+gives the pod on OpenShift):
 
 ```sh
 kubectl -n zaentrum delete secret zaentrum-portal-pass
 ```
+
+A restore clears the keys portal-api kept in its database (`pass_keys`), so
+that none of the dump's day is served again. The operator keeps the Secret only where it made it itself: one somebody else
+made (no controller reference to the Zaentrum, or not the label
+`zaentrum.io/generated=true`) it never adopts nor writes a key into, and the
+condition `PassKey` says so until it is deleted. No addon's chart may render an
+object named after one of the platform's Secrets, this one among them, whether
+that Secret is there or not.
 
 With `secrets.external`, make it yourself, as an ECDSA key on P-256 in PEM:
 

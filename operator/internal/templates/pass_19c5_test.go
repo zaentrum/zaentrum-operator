@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -154,5 +155,66 @@ func TestRC19C5PortalAPIIsAlwaysGivenThePublicAddress(t *testing.T) {
 	} {
 		assert.Equal(t, c.want, publicURLOf(t, c.objs), name)
 		assert.Equal(t, name == "mail", portalMailEnv(t, c.objs)["PORTAL_MAIL_HOST"].Value != "", "%s: mail is given where it is set up, and the address either way", name)
+	}
+}
+
+// 19.C5: a restore clears the pass keys of portal-api's restored database, so
+// that no key of the dump's day is served again, whatever the database is
+// called; it names it by PGDATABASE alone. The restore Job is told which
+// database is portal-api's.
+func TestRC19C5ARestoreClearsThePassKeys(t *testing.T) {
+	for _, portal := range []string{"portal", "kat'a log;x"} {
+		names := []string{"chino", "katalog", "keycloak", portal}
+		run := runRestore(t, names, "PORTAL_DATABASE="+portal)
+		require.Equal(t, 0, run.exit, run.output())
+		cleared := psqlCalls(run.calls, "DELETE FROM pass_keys")
+		require.Len(t, cleared, 1, run.output())
+		assert.Equal(t, portal, cleared[0].PGDatabase, "the restored portal-api's database, by PGDATABASE")
+		assert.Equal(t, portal, cleared[0].Database)
+		assert.NotContains(t, cleared[0].SQL, portal)
+		namesOnlyAsValues(t, run.calls, names)
+	}
+	run := runRestore(t, platformDatabases("katalog"))
+	require.Equal(t, 0, run.exit, run.output())
+	assert.Empty(t, psqlCalls(run.calls, "pass_keys"), "told no database of portal-api's, the restore clears none")
+
+	job := find(t, helmRender(t, map[string]interface{}{"backup": map[string]interface{}{"restore": "2026-10-04T00-00-05Z"},
+		"databases": map[string]interface{}{"portal": "portal_beta"}}), "Job", "postgres-restore")
+	require.NotNil(t, job)
+	var j batchv1.Job
+	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(job.Object, &j))
+	assert.Equal(t, "portal_beta", envByName(j.Spec.Template.Spec.Containers[0])["PORTAL_DATABASE"].Value)
+}
+
+// 19.C5: the pass key's file is 0440, and portal-api's pod reads it by its
+// group: off OpenShift the group 65532 owns the pod's volumes; on OpenShift
+// the SCC gives the pod a group, and the chart names none, as it names no
+// user there.
+func TestRC19C5ThePassKeyIsReadByThePodsGroupAlone(t *testing.T) {
+	for _, openShift := range []bool{false, true} {
+		v := NewValues(base("zaentrum"))
+		v.OpenShift = openShift
+		objs, err := Render(v)
+		require.NoError(t, err)
+		pod := portalAPIPod(t, objs)
+		var vol *corev1.Volume
+		for i := range pod.Volumes {
+			if pod.Volumes[i].Name == "pass-key" {
+				vol = &pod.Volumes[i]
+			}
+		}
+		require.NotNil(t, vol)
+		require.NotNil(t, vol.Secret.DefaultMode, "openShift=%v", openShift)
+		assert.Equal(t, int32(0o440), *vol.Secret.DefaultMode, "openShift=%v", openShift)
+		require.NotNil(t, pod.SecurityContext)
+		if openShift {
+			assert.Nil(t, pod.SecurityContext.FSGroup, "the SCC gives the group")
+			assert.Nil(t, pod.SecurityContext.RunAsUser)
+		} else {
+			require.NotNil(t, pod.SecurityContext.FSGroup)
+			assert.Equal(t, int64(65532), *pod.SecurityContext.FSGroup)
+			assert.Equal(t, int64(65532), *pod.SecurityContext.RunAsUser)
+		}
+		assert.True(t, *pod.SecurityContext.RunAsNonRoot)
 	}
 }

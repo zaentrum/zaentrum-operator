@@ -442,6 +442,21 @@ securityContext:
     type: RuntimeDefault
 {{- end -}}
 
+{{/* z.keySecurity — portal-api's pod securityContext: z.podSecurity, and off
+     OpenShift the group 65532 owns its volumes, so that the pass key, mounted
+     0440, is read by its user and by nobody else; on OpenShift the SCC gives
+     the pod a group of the namespace's range, which owns them so. */}}
+{{- define "z.keySecurity" -}}
+securityContext:
+  runAsNonRoot: true
+{{- if not (.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
+  runAsUser: 65532
+  fsGroup: 65532
+{{- end }}
+  seccompProfile:
+    type: RuntimeDefault
+{{- end -}}
+
 {{/* z.partOf — the app.kubernetes.io/part-of label value. */}}
 {{- define "z.partOf" -}}{{ .Values.global.partOf }}{{- end -}}
 

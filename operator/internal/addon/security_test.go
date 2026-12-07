@@ -255,3 +255,18 @@ func TestGuardReservedNamePrefix(t *testing.T) {
 	// Names that merely contain the words are fine.
 	assert.Empty(t, guardPlatform(t, "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: worker-zaentrum-addon-notes}\n"))
 }
+
+// 19.C5: an object named after one of the platform's own Secrets is refused,
+// whatever its kind, and whether that Secret is there or not.
+func TestRC19C5ThePlatformsSecretNamesAreRefused(t *testing.T) {
+	in := GuardInput{Namespace: testNamespace, PlatformSecrets: []string{"zaentrum-db", "zaentrum-portal-pass"}}
+	for _, m := range []string{
+		"apiVersion: v1\nkind: Secret\nmetadata: {name: zaentrum-portal-pass}\ntype: Opaque\n",
+		"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: zaentrum-db}\n",
+	} {
+		objs := objects(t, m)
+		assert.Equal(t, []string{Key(objs[0]) + ": the name of one of the platform's own Secrets, which no addon renders"},
+			Violations(objs, in), m)
+	}
+	assert.Empty(t, Violations(objects(t, "apiVersion: v1\nkind: Secret\nmetadata: {name: zaentrum-portal-pass-notes}\ntype: Opaque\n"), in))
+}

@@ -382,6 +382,8 @@ func pgTool(dir, tool string, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stdout, "2")
 	case strings.HasPrefix(statement, "select step,status,count(*) from com_nalet_katalog_itemprocessingsteps "):
 		fmt.Fprintln(stdout, " step | status | count\n------+--------+-------\n analyze | pending | 2")
+	case statement == "DO $$ BEGIN IF to_regclass('public.pass_keys') IS NOT NULL THEN DELETE FROM pass_keys; END IF; END $$":
+		// The pass keys of a restored portal-api's database: cleared.
 	case statement == "", strings.HasPrefix(statement, "CREATE ROLE "), strings.HasPrefix(statement, "ALTER ROLE "),
 		strings.HasPrefix(statement, "-- "):
 		// The roles, a dump, or a stand-in of a schema: taken.
@@ -656,7 +658,7 @@ const restoreDump = "2026-10-04T00-00-05Z"
 
 // runRestore runs the restore script over a claim holding a whole dump of the
 // databases.
-func runRestore(t *testing.T, databases []string) scriptRun {
+func runRestore(t *testing.T, databases []string, env ...string) scriptRun {
 	t.Helper()
 	claim := t.TempDir()
 	set := filepath.Join(claim, restoreDump)
@@ -673,11 +675,11 @@ func runRestore(t *testing.T, databases []string) scriptRun {
 	}
 	sort.Strings(sums)
 	require.NoError(t, os.WriteFile(filepath.Join(set, "SHA256SUMS"), []byte(strings.Join(sums, "\n")+"\n"), 0o600))
-	return runScript(t, "bash", chartFile(t, "files/postgres-restore.sh"), []string{
+	return runScript(t, "bash", chartFile(t, "files/postgres-restore.sh"), append([]string{
 		"PGHOST=postgres", "PGUSER=zaentrum", "PGPASSWORD=secret", "DUMP=" + restoreDump,
 		"DATABASES=" + strings.Join(databases, "\n"), "BACKUP_DIR=" + claim,
 		"PG_WAIT_SECONDS=5", "CLIENT_WAIT_SECONDS=5",
-	}, map[string][]string{"postgres": {"postgres", "zaentrum"}})
+	}, env...), map[string][]string{"postgres": {"postgres", "zaentrum"}})
 }
 
 // The restore asks who else is in the databases with their names as one value

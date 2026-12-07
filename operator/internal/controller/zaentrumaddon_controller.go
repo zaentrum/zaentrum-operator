@@ -383,6 +383,7 @@ func (r *ZaentrumAddonReconciler) reconcileAddon(ctx context.Context, a *zaentru
 			EventsTLSSecret: platformString(platform, "events", "tlsSecret"),
 			PullSecrets:     platformStrings(platform, "imagePullSecrets"),
 			VPNProxy:        platformString(platform, "vpn", "proxy"),
+			PlatformSecrets: platformSecretNames(),
 		})...)
 		objs = rendered.Objects
 		if policy := addon.VPNPolicy(objs, a.Name, a.Namespace, vpn.ClusterCIDRs); policy != nil {

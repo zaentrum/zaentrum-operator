@@ -30,6 +30,8 @@
 #   DUMP                         the dump's name, e.g. 2026-10-04T00-00-05Z
 #   DATABASES                    the platform's databases, a name a line
 #   BACKUP_DIR                   where the claim is mounted
+#   PORTAL_DATABASE              portal-api's database, whose pass keys are
+#                                cleared once it is restored
 set -Eeuo pipefail
 
 termlog=${TERMINATION_LOG:-/dev/termination-log}
@@ -142,6 +144,16 @@ for db in "${databases[@]}"; do
 	restored+=("$db ($got_tables tables)")
 	say "restored $db: $got_tables tables"
 done
+
+# The keys portal-api signed an addon's passes with, as the dump kept them,
+# are not the platform's now: a key of the dump's day is never served again.
+# portal-api records the key it signs with as it starts.
+if [ -n "${PORTAL_DATABASE:-}" ]; then
+	printf '%s\n' "DO \$\$ BEGIN IF to_regclass('public.pass_keys') IS NOT NULL THEN DELETE FROM pass_keys; END IF; END \$\$;" |
+		PGDATABASE=$PORTAL_DATABASE psql -X -v ON_ERROR_STOP=1 -q -o /dev/null ||
+		fail "cannot clear the pass keys of the restored $PORTAL_DATABASE"
+	say "cleared the pass keys of $PORTAL_DATABASE"
+fi
 
 printf -v line '%s, ' "${restored[@]}"
 line="restored ${line%, } from $DUMP"

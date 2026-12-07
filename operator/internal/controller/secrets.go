@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -70,6 +71,11 @@ const (
 	// (chino, chapter 19, 19.4.2), under passKeyName.
 	passSecretName = "zaentrum-portal-pass"
 	passKeyName    = "key"
+
+	// condTypePassKey says, while it is there, that the pass key's Secret is
+	// not the operator's: it was made by somebody else, and the operator
+	// writes nothing into it.
+	condTypePassKey = "PassKey"
 )
 
 // alnum is what a generated value is made of: it travels unescaped through a
@@ -96,7 +102,20 @@ type platformSecret struct {
 	// needed, when set, says whether the platform reads it at all (a feature
 	// the CR turns on).
 	needed func(*zaentrumv1alpha1.Zaentrum) bool
-	keys   []secretKey
+	// ownOnly marks a Secret the operator keeps only where it made it itself:
+	// one somebody else made it never adopts, nor writes a key into.
+	ownOnly bool
+	keys    []secretKey
+}
+
+// platformSecretNames are the names of every one of the platform's own
+// Secrets, which no addon renders (addon.GuardInput.PlatformSecrets).
+func platformSecretNames() []string {
+	out := make([]string, 0, len(platformSecrets))
+	for _, ps := range platformSecrets {
+		out = append(out, ps.name)
+	}
+	return out
 }
 
 // liveWorkerSecretName holds the live worker's bearer token (spec.liveWorker).
@@ -156,7 +175,7 @@ var platformSecrets = []platformSecret{
 	// holds it: an addon reads its public half from portal-api again when it
 	// meets a key it doesn't know, so deleting the Secret replaces it, and the
 	// operator makes a new one.
-	{name: passSecretName, keys: []secretKey{
+	{name: passSecretName, ownOnly: true, keys: []secretKey{
 		{name: passKeyName, make: passKey},
 	}},
 	// The live worker's bearer token: chino-stream sends it, the worker asks
@@ -197,16 +216,22 @@ var platformSecrets = []platformSecret{
 	}},
 }
 
+// errNotOurs is a Secret the operator keeps only where it made it, made by
+// somebody else.
+var errNotOurs = errors.New("the Secret was not made by the operator")
+
 // ensureSecrets makes the platform Secrets that are missing, fills in their
 // missing keys, and writes the SecretsGenerated condition. It runs before the
 // platform is applied, so no pod starts without the Secrets it reads.
 func (r *ZaentrumReconciler) ensureSecrets(ctx context.Context, z *zaentrumv1alpha1.Zaentrum) error {
 	if z.Spec.Secrets.External {
 		meta.RemoveStatusCondition(&z.Status.Conditions, condTypeSecretsGenerated)
+		meta.RemoveStatusCondition(&z.Status.Conditions, condTypePassKey)
 		return nil
 	}
 	var names, published []string
 	provided := false
+	meta.RemoveStatusCondition(&z.Status.Conditions, condTypePassKey)
 	for _, ps := range platformSecrets {
 		if ps.bundled && !bundledIdentity(z) {
 			continue
@@ -216,6 +241,15 @@ func (r *ZaentrumReconciler) ensureSecrets(ctx context.Context, z *zaentrumv1alp
 		}
 		names = append(names, ps.name)
 		keys, generated, err := r.ensureSecret(ctx, z, ps)
+		if errors.Is(err, errNotOurs) {
+			// The pass key's Secret, made by somebody else: left as it is,
+			// and said.
+			setCondition(z, condTypePassKey, metav1.ConditionFalse, "NotTheOperators", fmt.Sprintf(
+				"Secret %s was not made by the operator (it has no controller reference to this Zaentrum, or not the label %s=true): "+
+					"the operator writes no key into it, and portal-api signs an addon's passes with whatever key it holds — "+
+					"delete it, and the operator makes the key", ps.name, labelGenerated))
+			continue
+		}
 		provided = provided || !generated
 		if err != nil {
 			setCondition(z, condTypeSecretsGenerated, metav1.ConditionFalse, "Error",
@@ -286,6 +320,9 @@ func (r *ZaentrumReconciler) ensureSecret(ctx context.Context, z *zaentrumv1alph
 		return nil, false, err
 	}
 
+	if ps.ownOnly && (!metav1.IsControlledBy(&sec, z) || sec.Labels[labelGenerated] != "true") {
+		return nil, false, errNotOurs
+	}
 	var filled, published []string
 	if sec.Data == nil {
 		sec.Data = map[string][]byte{}

@@ -3,6 +3,7 @@ package addon
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -150,6 +151,11 @@ type GuardInput struct {
 	// VPNProxy is zaentrum.vpn.proxy: the platform VPN's proxy, "" when the
 	// platform has no VPN — and a pod template assigned to it is refused.
 	VPNProxy string
+	// PlatformSecrets are the names of the platform's own Secrets: no
+	// rendered object takes one, whether that Secret is there or not — an
+	// addon that made zaentrum-portal-pass while it is gone would have
+	// portal-api sign every addon's passes with a key of its own.
+	PlatformSecrets []string
 }
 
 // Violations checks every rendered object against the addon guardrails.
@@ -217,6 +223,8 @@ func Violations(objs []*unstructured.Unstructured, in GuardInput) []string {
 			out = append(out, id+": name prefix "+ReservedNamePrefix+" is reserved for addon values")
 		case in.Reserved[id]:
 			out = append(out, id+": name reserved for the addon's values")
+		case slices.Contains(in.PlatformSecrets, o.GetName()):
+			out = append(out, id+": the name of one of the platform's own Secrets, which no addon renders")
 		}
 		out = append(out, metadataViolations(o, id)...)
 		switch o.GetKind() {

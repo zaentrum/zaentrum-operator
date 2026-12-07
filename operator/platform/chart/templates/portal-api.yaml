@@ -38,7 +38,7 @@ spec:
       serviceAccountName: portal-api
       {{- include "z.imagePullSecrets" . | nindent 6 }}
       {{- include "z.hostAliases" . | nindent 6 }}
-      {{- include "z.podSecurity" . | nindent 6 }}
+      {{- include "z.keySecurity" . | nindent 6 }}
 {{- if ne .Values.databases.mode "external" }}
       initContainers:
         # Create the portal's DB (databases.portal) if it is missing. The demo
@@ -214,7 +214,8 @@ spec:
 {{- end }}
       volumes:
       - name: pass-key
-        secret: { secretName: zaentrum-portal-pass, optional: true }
+        # 0440: the pod's group reads it (z.keySecurity), others nothing.
+        secret: { secretName: zaentrum-portal-pass, optional: true, defaultMode: 288 }
 {{- if and (eq .Values.eventStreaming.mode "external") .Values.eventStreaming.certSecret }}
       - name: kafka-cert
         secret: { secretName: {{ .Values.eventStreaming.certSecret | quote }} }

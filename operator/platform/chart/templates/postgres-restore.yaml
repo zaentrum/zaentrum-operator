@@ -60,6 +60,9 @@ spec:
               value: {{ . | quote }}
             - name: DATABASES
               value: {{ include "z.platformDatabases" $ | quote }}
+            # Whose pass keys the restore clears (files/postgres-restore.sh).
+            - name: PORTAL_DATABASE
+              value: {{ $.Values.databases.portal | quote }}
             - name: BACKUP_DIR
               value: /backups
             - name: HOME
