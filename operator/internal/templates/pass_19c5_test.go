@@ -113,3 +113,46 @@ func TestRC19C5APlainHelmInstallMakesThePassKey(t *testing.T) {
 		assert.Nil(t, find(t, renderCR(t, cr), "Secret", "zaentrum-portal-pass"), "the operator makes the key, not its render")
 	}
 }
+
+// publicURLOf is portal-api's PORTAL_PUBLIC_URL as rendered, "" where it is
+// given none.
+func publicURLOf(t *testing.T, objs []*unstructured.Unstructured) string {
+	t.Helper()
+	return envByName(container(t, objs, "portal-api"))["PORTAL_PUBLIC_URL"].Value
+}
+
+// 19.C5: portal-api is given the platform's public address, PORTAL_PUBLIC_URL,
+// mail or not — the origin users reach the platform at, from the resource's
+// hostname — so that a pass names it as its issuer and nothing of a request
+// chooses it: with and without mail, either identity provider, behind a proxy
+// that terminates TLS, with a certificate of its own, with OpenShift's
+// Routes, and from the chart's values alone.
+func TestRC19C5PortalAPIIsAlwaysGivenThePublicAddress(t *testing.T) {
+	withHost := func(z *zaentrumv1alpha1.Zaentrum) *zaentrumv1alpha1.Zaentrum {
+		z.Spec.Hostname = "media.example.org"
+		return z
+	}
+	ext := withHost(base("zaentrum"))
+	ext.Spec.Identity.Mode = zaentrumv1alpha1.IdentityExternal
+	ext.Spec.Identity.Issuer = "https://sso.example.org/realms/x"
+	proxy := withHost(base("zaentrum"))
+	proxy.Spec.Identity.IssuerScheme = "https"
+	tls := withHost(base("zaentrum"))
+	tls.Spec.TLS = &zaentrumv1alpha1.TLSSpec{}
+	mail := withHost(mailCR(zaentrumv1alpha1.MailSpec{Host: "smtp.example.org", From: "noreply@example.org"}))
+	for name, c := range map[string]struct {
+		objs []*unstructured.Unstructured
+		want string
+	}{
+		"no mail":                   {renderCR(t, withHost(base("zaentrum"))), "http://media.example.org"},
+		"mail":                      {renderCR(t, mail), "http://media.example.org"},
+		"outside identity provider": {renderCR(t, ext), "http://media.example.org"},
+		"https proxy":               {renderCR(t, proxy), "https://media.example.org"},
+		"spec.tls":                  {renderCR(t, tls), "https://media.example.org"},
+		"routes":                    {renderCR(t, withHost(demoCR("zaentrum-demo"))), "https://media.example.org"},
+		"helm install":              {helmRender(t, map[string]interface{}{"global": map[string]interface{}{"hostname": "media.example.org"}}), "http://media.example.org"},
+	} {
+		assert.Equal(t, c.want, publicURLOf(t, c.objs), name)
+		assert.Equal(t, name == "mail", portalMailEnv(t, c.objs)["PORTAL_MAIL_HOST"].Value != "", "%s: mail is given where it is set up, and the address either way", name)
+	}
+}

@@ -147,8 +147,7 @@ spec:
 {{- end }}
 {{- if include "z.mailSetUp" . }}
         # The SMTP server the platform's mail goes through (mail.*), given only
-        # when mail is set up, and the platform's public address, which the
-        # links in a mail start with. The user is mail.user; the password is
+        # when mail is set up. The user is mail.user; the password is
         # the key password of the Secret mail.secretName names — optional, so
         # that a Secret that is not there does not keep portal-api from
         # starting; the Mail condition of the resource says it is missing — and
@@ -177,9 +176,12 @@ spec:
         - name: PORTAL_MAIL_SECRET
           value: {{ . | quote }}
 {{- end }}
+{{- end }}
+        # The platform's public address, mail or not: the links in a mail
+        # start with it, and a pass portal-api hands an addon names its origin
+        # as its issuer (chino, chapter 19, 19.4.2).
         - name: PORTAL_PUBLIC_URL
           value: {{ include "z.publicURL" . | quote }}
-{{- end }}
         # The key portal-api signs an addon's passes with (chino, chapter 19,
         # 19.4.2), as the volume pass-key below mounts it.
         - name: PORTAL_PASS_KEY_FILE

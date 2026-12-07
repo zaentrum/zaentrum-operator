@@ -27,12 +27,13 @@ func mailCR(m zaentrumv1alpha1.MailSpec) *zaentrumv1alpha1.Zaentrum {
 }
 
 // portalMailEnv is portal-api's environment that is the platform's mail:
-// PORTAL_MAIL_* and PORTAL_PUBLIC_URL.
+// PORTAL_MAIL_*. The public address, PORTAL_PUBLIC_URL, which the links in a
+// mail start with, it is given mail or not (19.C5, publicURLOf).
 func portalMailEnv(t *testing.T, objs []*unstructured.Unstructured) map[string]corev1.EnvVar {
 	t.Helper()
 	out := map[string]corev1.EnvVar{}
 	for name, e := range envByName(container(t, objs, "portal-api")) {
-		if strings.HasPrefix(name, "PORTAL_MAIL_") || name == "PORTAL_PUBLIC_URL" {
+		if strings.HasPrefix(name, "PORTAL_MAIL_") {
 			out[name] = e
 		}
 	}
@@ -96,7 +97,7 @@ func TestRC1PortalAPIIsGivenTheMailSettingsWhenMailIsSetUp(t *testing.T) {
 		}
 		assert.Equal(t, []string{
 			"PORTAL_MAIL_ALERTS_TO", "PORTAL_MAIL_ENCRYPTION", "PORTAL_MAIL_FROM", "PORTAL_MAIL_FROM_NAME",
-			"PORTAL_MAIL_HOST", "PORTAL_MAIL_PORT", "PORTAL_PUBLIC_URL",
+			"PORTAL_MAIL_HOST", "PORTAL_MAIL_PORT",
 		}, names(env), "%q: without a Secret there is no user and no password", encryption)
 		assert.Equal(t, "smtp.example.org", env["PORTAL_MAIL_HOST"].Value)
 		assert.Equal(t, port, env["PORTAL_MAIL_PORT"].Value, "the port of %q", want)
@@ -104,7 +105,7 @@ func TestRC1PortalAPIIsGivenTheMailSettingsWhenMailIsSetUp(t *testing.T) {
 		assert.Equal(t, "noreply@example.org", env["PORTAL_MAIL_FROM"].Value)
 		assert.Equal(t, "zaentrum", env["PORTAL_MAIL_FROM_NAME"].Value, "the sender's name by default")
 		assert.Equal(t, "", env["PORTAL_MAIL_ALERTS_TO"].Value, "no further addresses")
-		assert.Equal(t, "http://media.example.org", env["PORTAL_PUBLIC_URL"].Value, "the links in a mail start with the public address")
+		assert.Equal(t, "http://media.example.org", publicURLOf(t, objs), "the links in a mail start with the public address")
 	}
 
 	// Everything named: the port as named, the sender's name, the further
@@ -132,7 +133,7 @@ func TestRC1PortalAPIIsGivenTheMailSettingsWhenMailIsSetUp(t *testing.T) {
 		env := portalMailEnv(t, objs)
 		assert.Equal(t, []string{
 			"PORTAL_MAIL_ALERTS_TO", "PORTAL_MAIL_ENCRYPTION", "PORTAL_MAIL_FROM", "PORTAL_MAIL_FROM_NAME", "PORTAL_MAIL_HOST",
-			"PORTAL_MAIL_PASSWORD", "PORTAL_MAIL_PORT", "PORTAL_MAIL_SECRET", "PORTAL_MAIL_USERNAME", "PORTAL_PUBLIC_URL",
+			"PORTAL_MAIL_PASSWORD", "PORTAL_MAIL_PORT", "PORTAL_MAIL_SECRET", "PORTAL_MAIL_USERNAME",
 		}, names(env), name)
 		assert.Equal(t, "2525", env["PORTAL_MAIL_PORT"].Value, "%s: the port named", name)
 		assert.Equal(t, "tls", env["PORTAL_MAIL_ENCRYPTION"].Value, name)
@@ -170,7 +171,7 @@ func TestRC1PortalAPIIsGivenTheMailSettingsWhenMailIsSetUp(t *testing.T) {
 	demo.Spec.Hostname = "media.example.org"
 	demo.Spec.Mail = all
 	for name, z := range map[string]*zaentrumv1alpha1.Zaentrum{"https proxy": proxy, "spec.tls": tls, "routes": demo} {
-		assert.Equal(t, "https://media.example.org", portalMailEnv(t, renderCR(t, z))["PORTAL_PUBLIC_URL"].Value, name)
+		assert.Equal(t, "https://media.example.org", publicURLOf(t, renderCR(t, z)), name)
 	}
 }
 

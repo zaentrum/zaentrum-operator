@@ -271,8 +271,8 @@ const BackupRequestAnnotation = "zaentrum.io/backup-request"
 
 // MailSpec names the SMTP server the platform sends its mail through. Mail is
 // set up when host and from are set: the operator then gives portal-api the
-// settings (PORTAL_MAIL_*) and the platform's public address
-// (PORTAL_PUBLIC_URL) and, with the bundled identity provider, has the realm
+// settings (PORTAL_MAIL_*), beside the platform's public address
+// (PORTAL_PUBLIC_URL), which it gives mail or not, and, with the bundled identity provider, has the realm
 // Job write them into the realm's mail settings; the Mail condition says where
 // it stands. Without them the realm Job clears the realm's mail settings, and
 // no mail is sent.

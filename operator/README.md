@@ -446,7 +446,9 @@ each call it makes at the addon for what the addon adds to the apps
 It signs the pass with the key in `zaentrum-portal-pass`, which the chart
 mounts into every replica at `/var/run/secrets/zaentrum/pass`
 (`PORTAL_PASS_KEY_FILE`), optionally: without the Secret portal-api starts,
-and signs no pass. An addon checks a pass against the public half, which
+and signs no pass. A pass names the platform's public origin as its issuer:
+the chart gives portal-api `PORTAL_PUBLIC_URL`, from `spec.hostname`, mail or
+not, so that nothing of a request chooses it. An addon checks a pass against the public half, which
 portal-api answers at `/api/portal/pass/keys`.
 
 Nothing else holds the key, so replacing it is deleting it: the operator

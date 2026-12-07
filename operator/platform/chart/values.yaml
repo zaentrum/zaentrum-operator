@@ -138,10 +138,11 @@ platform:
   addons: []               # each addon's name, chart and version
 
 # The SMTP server the platform sends its mail through. Mail is set up when host
-# and from are set: portal-api is given the settings (PORTAL_MAIL_*, and the
-# platform's public address, PORTAL_PUBLIC_URL), and with the bundled identity
-# provider the realm Job (templates/realm.yaml) writes them into the realm's
-# mail settings. Without them the realm Job clears those, and no mail is sent.
+# and from are set: portal-api is given the settings (PORTAL_MAIL_*; the
+# platform's public address, PORTAL_PUBLIC_URL, it is given mail or not), and
+# with the bundled identity provider the realm Job (templates/realm.yaml)
+# writes them into the realm's mail settings. Without them the realm Job clears
+# those, and no mail is sent.
 mail:
   host: ""                 # the SMTP server's name, e.g. smtp.example.org; empty: no mail is sent
   port: 0                  # 1..65535; 0: 587 with starttls, 465 with tls, 25 with none
