@@ -444,7 +444,7 @@ Secrets; when one is missing, its feature is off and nothing fails:
 | Secret | Keys | Turns on |
 |---|---|---|
 | `katalog-tmdb` | `api-key` | metadata from TMDB for what is discovered (katalog-manager) |
-| `zaentrum-feedback` | `url`, `token`, `project-id`, `bug-type-id` | bug reports from the players (chino-api `POST /api/v1/feedback`): each becomes a work package of that type in that OpenProject project, filed with that API token; `GET /api/config` then says `features.feedback: true` and the players show their bug-report entry points |
+| `zaentrum-feedback` | `kind` `openproject` (or no `kind`): `url`, `token`, `project-id`, `bug-type-id`; `kind` `gitlab`: `url`, `project`, `token` | bug reports from the players (chino-api `POST /api/v1/feedback`): with `openproject`, each becomes a work package of that type in that OpenProject project, filed with that API token; with `gitlab`, an issue in that GitLab project (its path or id) at that address, filed with a project access token of that project, its screenshot uploaded to the project, labelled `report`, the app and the way it came; `GET /api/config` then says `features.feedback: true` and the players show their bug-report entry points. A `kind` chino-api does not know, or a key its kind needs left out, keeps the feature off, and chino-api's log says why |
 
 Both are read when the service starts: after you create or change one, restart
 what reads it (`kubectl -n $ns rollout restart deploy/chino-api`).
