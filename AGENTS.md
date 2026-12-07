@@ -91,6 +91,10 @@ in `operator/platform/chart/values-demo.yaml`
 - The CRD against the Go types: no test regenerates it.
 - The chart's scripts in `operator/platform/chart/files/`, checked as rendered into their
   Jobs and never run, and the Keycloak theme.
+- A real Keycloak behind the realm Job's steps: the steps that run in the tests run against
+  a stand-in kcadm, whose answers for a realm's clients, mappers and user profile are in
+  the form the script reads, not measured. That Keycloak gives the rights' claims their
+  types, and that a renewed token keeps the sign-in's `auth_time`, is unchecked.
 - The OLM bundle: `operator-bundle.yml`'s `operator-sdk bundle validate` reports warnings
   only.
 - `apps/admin/` and `platform/keycloak/`: CI only builds their images.

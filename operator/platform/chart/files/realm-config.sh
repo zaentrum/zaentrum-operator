@@ -24,15 +24,21 @@
 # (view-users, query-users, manage-users) — no other client role, no realm
 # role but the realm's default roles. A role someone granted it by hand goes.
 #
-# Then a person's rating cap: the user attribute max_rating, declared in the
-# realm's user profile as PROFILE_ATTRIBUTE says — Keycloak keeps no attribute
-# its profile does not declare — so that only an admin sees or changes it; and
-# on each client of RATING_CLIENTS the protocol mapper RATING_MAPPER_JSON that
-# puts it into the access token as the claim max_rating. A mapper of that name
-# whose config is not RATING_MAPPER_CONFIG is made anew. Then, the same way, on
-# each client of AUDIENCE_CLIENTS the mapper AUDIENCE_MAPPER_JSON that makes its
-# access tokens ones chino-api takes (the audience chino) — after the rating
-# cap, so that no run gives a client that audience before the cap. The realm
+# Then a person's rights: the user attributes max_rating, libraries,
+# downloads, max_height and max_streams, each declared in the realm's user
+# profile as PROFILE_ATTRIBUTES says — Keycloak keeps no attribute its profile
+# does not declare — so that only an admin sees or changes it. One the profile
+# declares otherwise is declared so in its place; every other attribute of the
+# profile, one an admin declared among them, stays. Then each protocol mapper
+# of TOKEN_MAPPERS on each of its clients: the ones that put those attributes
+# into the access token as claims of the same names, and the one that puts the
+# time of the sign-in there, auth_time, from the sign-in's session, so that a
+# renewed token says when its person signed in, not when it was renewed. A
+# mapper of that name whose kind or config is not as the line says is made
+# anew; every other mapper of the client stays. Then, the same way, on each
+# client of AUDIENCE_CLIENTS the mapper AUDIENCE_MAPPER_JSON that makes its
+# access tokens ones chino-api takes (the audience chino) — after the rights,
+# so that no run gives a client that audience before the rights. The realm
 # stops asking people at sign-in to complete their profile (the required action
 # VERIFY_PROFILE): a person here may have no email, and a child no last name.
 # And a realm without a password policy gets PASSWORD_POLICY.
@@ -93,16 +99,20 @@
 #   PEOPLE_SETTINGS  how it signs in, as REALM_CLIENTS' settings
 #   PEOPLE_ROLES     its service account's realm-management roles, by name
 #   PEOPLE_CLIENT_SECRET  from Secret zaentrum-people, when there is one
-#   RATING_CLIENTS   the clients whose access tokens carry the rating cap
-#   RATING_MAPPER_JSON    the protocol mapper that puts it there
-#   RATING_MAPPER_CONFIG  its config, space-separated name=value
+#   PROFILE_ATTRIBUTES  one line per user attribute of a person's rights:
+#                      <check>|<the attribute, as the realm's user profile
+#                      declares it>
+#                    the check the part of it that must be so: a projection of
+#                    the profile's attributes, as Keycloak answers it, without
+#                    its spaces
+#   TOKEN_MAPPERS    one line per protocol mapper that puts a right, or the
+#                    time of the sign-in, into the access tokens:
+#                      <clients>|<config>|<the mapper>
+#                    the clients space-separated, the config space-separated
+#                    name=value, the mapper its representation
 #   AUDIENCE_CLIENTS the clients whose access tokens chino-api takes
 #   AUDIENCE_MAPPER_JSON    the protocol mapper that gives them its audience
 #   AUDIENCE_MAPPER_CONFIG  its config, space-separated name=value
-#   PROFILE_ATTRIBUTE     the user attribute max_rating, as the realm's user
-#                    profile declares it
-#   PROFILE_ATTRIBUTE_CHECK  the part of it that must be so: a projection of
-#                    the profile's attributes, as Keycloak answers it
 #   PASSWORD_POLICY  the password policy of a realm that has none
 #   EMAIL_THEME      the email theme of a realm that has none: the chart's
 #   MAIL_HOST        the SMTP server the realm sends its mail through; not set
@@ -479,19 +489,25 @@ if [ -n "${PEOPLE_CLIENT:-}" ]; then
 	fi
 fi
 
-# A person's rating cap. First the user attribute: Keycloak keeps no attribute
+# A person's rights. First the user attributes: Keycloak keeps no attribute
 # the realm's user profile does not declare, and one a person could change
-# would cap nothing.
-profile=""
-if [ -n "${PROFILE_ATTRIBUTE:-}" ]; then
-	[[ $PROFILE_ATTRIBUTE =~ \"name\":\"([^\"]+)\" ]] ||
-		fail "PROFILE_ATTRIBUTE names no attribute"
-	attribute=${BASH_REMATCH[1]}
+# would limit nothing. The profile is read once; an attribute whose check is
+# not in it is declared at the end of the list, or, where the profile has one
+# of its name, in its place — every other attribute stays as it is.
+profile="" declared=() redeclared=()
+if [ -n "${PROFILE_ATTRIBUTES:-}" ]; then
 	have=$(kc get users/profile -r "$realm" \
-		--fields 'attributes(name,validations(integer(min,max)),required(roles,scopes),permissions(view,edit),multivalued)') ||
+		--fields 'attributes(name,validations(integer(min,max),options(options),pattern(pattern)),required(roles,scopes),permissions(view,edit),multivalued)') ||
 		fail "cannot read the user profile of realm $realm: $(why)"
 	have=$(printf '%s' "$have" | tr -d '\n' | sed 's/ //g')
-	if [[ $have != *"$PROFILE_ATTRIBUTE_CHECK"* ]]; then
+	while IFS='|' read -r check declaration; do
+		[ -n "$check" ] || continue
+		[[ $declaration =~ \"name\":\"([^\"]+)\" ]] ||
+			fail "PROFILE_ATTRIBUTES names no attribute: $check"
+		attribute=${BASH_REMATCH[1]}
+		if [[ $have == *"$check"* ]]; then
+			continue
+		fi
 		names=$(kc get users/profile -r "$realm" --fields 'attributes(name)' --format csv --noquotes) ||
 			fail "cannot read the user profile of realm $realm: $(why)"
 		at=-1 i=0
@@ -501,32 +517,44 @@ if [ -n "${PROFILE_ATTRIBUTE:-}" ]; then
 			i=$((i + 1))
 		done
 		if [ "$at" -lt 0 ]; then
-			kc update users/profile -r "$realm" -s "attributes+=$PROFILE_ATTRIBUTE" ||
+			kc update users/profile -r "$realm" -s "attributes+=$declaration" ||
 				fail "cannot declare the user attribute $attribute: $(why)"
-			profile="declared the user attribute $attribute"
+			declared+=("$attribute")
+			echo "realm-config: declared the user attribute $attribute"
 		else
-			kc update users/profile -r "$realm" -s "attributes[$at]=$PROFILE_ATTRIBUTE" ||
+			kc update users/profile -r "$realm" -s "attributes[$at]=$declaration" ||
 				fail "cannot set the user attribute $attribute: $(why)"
-			profile="set the user attribute $attribute as declared"
+			redeclared+=("$attribute")
+			echo "realm-config: set the user attribute $attribute as declared"
 		fi
-		echo "realm-config: $profile"
-	fi
+	done <<<"$PROFILE_ATTRIBUTES"
+	[ ${#declared[@]} -eq 0 ] || profile="declared the user attributes ${declared[*]}"
+	[ ${#redeclared[@]} -eq 0 ] || profile+="${profile:+; }set the user attributes ${redeclared[*]} as declared"
 fi
 
-# Then the mapper on each client whose tokens chino-api takes: the clients
+# Then the mappers, on each client whose tokens chino-api takes: the clients
 # people watch through, the portal's and the CLI's. A client the realm lacks
-# was made above, mapper and all, or is not the import's.
-rated=() unrated=()
-if [ -n "${RATING_MAPPER_JSON:-}" ]; then
-	keep_mapper "$RATING_MAPPER_JSON" "${RATING_MAPPER_CONFIG:-}" "${RATING_CLIENTS:-}" \
-		"puts the rating cap into its access tokens" RATING_MAPPER_JSON
-	rated=(${mapped[@]+"${mapped[@]}"}) unrated=(${unmapped[@]+"${unmapped[@]}"})
-fi
+# was made above, mappers and all, or is not the import's.
+rights=() unrighted=""
+while IFS='|' read -r clients config mapper; do
+	[ -n "$mapper" ] || continue
+	[[ $mapper =~ \"claim\.name\":\"([^\"]+)\" ]] ||
+		fail "TOKEN_MAPPERS: a mapper names no claim: $clients"
+	claim=${BASH_REMATCH[1]}
+	keep_mapper "$mapper" "$config" "$clients" "puts the claim $claim into its access tokens" TOKEN_MAPPERS
+	[ ${#mapped[@]} -eq 0 ] || rights+=("$claim for ${mapped[*]}")
+	for client in ${unmapped[@]+"${unmapped[@]}"}; do
+		case " $unrighted " in
+		*" $client "*) ;;
+		*) unrighted+="${unrighted:+ }$client" ;;
+		esac
+	done
+done <<<"${TOKEN_MAPPERS:-}"
 
 # Then the audience that makes those clients' tokens ones chino-api takes —
-# after the cap, never before it: chino-api caps a person by the claim alone,
-# and a token it takes without one would cap nobody. A run that failed above
-# has stopped before it gave a client the audience.
+# after the rights, never before them: chino-api limits a person by the claims
+# alone, and a token it takes without them would limit nobody. A run that
+# failed above has stopped before it gave a client the audience.
 audience="" audienced=() unaudienced=()
 if [ -n "${AUDIENCE_MAPPER_JSON:-}" ]; then
 	[[ " ${AUDIENCE_MAPPER_CONFIG:-} " =~ \ included\.custom\.audience=([^ ]+)\  ]] ||
@@ -714,8 +742,10 @@ if [ ${#people[@]} -gt 0 ]; then
 fi
 [ -z "$people_secret" ] || summary+="${summary:+; }$people_secret"
 [ -z "$profile" ] || summary+="${summary:+; }$profile"
-[ ${#rated[@]} -eq 0 ] || summary+="${summary:+; }mapped the rating cap for ${rated[*]}"
-[ ${#unrated[@]} -eq 0 ] || summary+="${summary:+; }no client to map the rating cap for: ${unrated[*]}"
+for right in ${rights[@]+"${rights[@]}"}; do
+	summary+="${summary:+; }mapped the claim $right"
+done
+[ -z "$unrighted" ] || summary+="${summary:+; }no client to map the claims for: $unrighted"
 [ ${#audienced[@]} -eq 0 ] || summary+="${summary:+; }mapped the audience $audience for ${audienced[*]}"
 [ ${#unaudienced[@]} -eq 0 ] || summary+="${summary:+; }no client to map the audience $audience for: ${unaudienced[*]}"
 [ -z "$verify" ] || summary+="${summary:+; }$verify"

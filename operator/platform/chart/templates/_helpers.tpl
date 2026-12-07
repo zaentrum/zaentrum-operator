@@ -167,8 +167,7 @@ files/keycloak-realm.json with the redirects, web origins and post-logout
 redirect URIs of z.realmClients filled in, and files/user-profile.json as the
 realm's user profile. The import (keycloak-realm.yaml) writes it into a new
 realm; the realm Job (realm.yaml) makes a client an existing realm lacks from
-it, and sets what z.realmSettings, z.peopleClient and z.ratingMapper read from
-it.
+it, and sets what z.realmSettings, z.peopleClient and z.rights read from it.
 */}}
 {{- define "z.realmImport" -}}
 {{- $realm := .Files.Get "files/keycloak-realm.json" | fromJson }}
@@ -233,34 +232,59 @@ mapper's name>).
 {{- end -}}
 
 {{/*
-z.ratingMapper — the protocol mapper that puts a person's rating cap, the user
-attribute max_rating (an age), into the access tokens of every client whose
-tokens chino-api takes, as the claim max_rating (an integer; no claim, no cap):
-the clients of the realm import that carry it, its representation there, and
-its config as the realm Job checks it (name=value; z.importMapper). And the
-attribute itself, as the realm's user profile declares it
-(files/user-profile.json): its representation, and the part of it the realm
-Job checks — who may see and change it, the range it takes, whether it is
-required, single-valued — in the order Keycloak answers a projection of it.
-Pass the realm import (z.realmImport, parsed).
+z.rights — a person's rights, as the realm Job keeps them, as JSON. Pass the
+realm import (z.realmImport, parsed).
+
+  attributes  the user attributes that hold them — max_rating (an age),
+              libraries (library ids), downloads (false), max_height (480,
+              720, 1080 or 2160) and max_streams (1 to 10) — each as the
+              realm's user profile declares it (files/user-profile.json):
+              "attribute", its representation, and "check", the part of it
+              the realm Job checks — who may see and change it, the values it
+              takes, whether it is required, whether it takes several — in
+              the order Keycloak answers a projection of it
+  mappers     the protocol mappers that put them into the access tokens of
+              every client whose tokens chino-api takes, as the claims of the
+              same names, and with them the time of the sign-in, auth_time,
+              from the sign-in's own session (AUTH_TIME, which a renewed token
+              goes back to): each z.importMapper's — the clients of the realm
+              import that carry it, its representation there, and its config
+              as the realm Job checks it
+
+No attribute, no claim: no limit. The realm Job reads a check and a mapper's
+clients and config up to a "|", and compares a check with Keycloak's answer
+taken out of its spaces: none of them holds either.
 */}}
-{{- define "z.ratingMapper" -}}
+{{- define "z.rights" -}}
 {{- $import := . -}}
-{{- $m := include "z.importMapper" (dict "import" $import "name" "max-rating") | fromJson -}}
-{{- $attribute := dict -}}
 {{- $profile := index (index $import.components "org.keycloak.userprofile.UserProfileProvider") 0 -}}
-{{- range (index $profile.config "kc.user.profile.config" | first | fromJson).attributes }}{{ if eq .name "max_rating" }}{{ $attribute = . }}{{ end }}{{ end -}}
+{{- $declared := (index $profile.config "kc.user.profile.config" | first | fromJson).attributes -}}
+{{- $attributes := list -}}
+{{- range $name := list "max_rating" "libraries" "downloads" "max_height" "max_streams" -}}
+{{- $attribute := dict -}}
+{{- range $declared }}{{ if eq .name $name }}{{ $attribute = . }}{{ end }}{{ end -}}
+{{- if not $attribute }}{{ fail (printf "files/user-profile.json declares no attribute %s" $name) }}{{ end -}}
 {{- $check := printf "{\"name\":%s,\"validations\":%s,\"permissions\":{\"view\":%s,\"edit\":%s},\"multivalued\":%v}"
       (toJson $attribute.name) (toJson $attribute.validations) (toJson $attribute.permissions.view) (toJson $attribute.permissions.edit) $attribute.multivalued -}}
-{{- dict "clients" $m.clients "mapper" $m.mapper "config" $m.config "attribute" $attribute "check" $check | toJson -}}
+{{- if or (contains " " $check) (contains "|" $check) }}{{ fail (printf "the realm Job cannot check the user attribute %s: %s" $name $check) }}{{ end -}}
+{{- $attributes = append $attributes (dict "attribute" $attribute "check" $check) -}}
+{{- end -}}
+{{- $mappers := list -}}
+{{- range $name := list "max-rating" "libraries" "downloads" "max-height" "max-streams" "auth-time" -}}
+{{- $m := include "z.importMapper" (dict "import" $import "name" $name) | fromJson -}}
+{{- if not $m.clients }}{{ fail (printf "no client of the realm import carries the mapper %s" $name) }}{{ end -}}
+{{- if contains "|" (printf "%s %s" $m.clients $m.config) }}{{ fail (printf "the realm Job cannot read the mapper %s: a | in its clients or its config" $name) }}{{ end -}}
+{{- $mappers = append $mappers $m -}}
+{{- end -}}
+{{- dict "attributes" $attributes "mappers" $mappers | toJson -}}
 {{- end -}}
 
 {{/*
 z.audienceMapper — the protocol mapper that makes a client's access tokens
 ones chino-api takes, the audience chino (z.importMapper of audience-chino).
-Every client that carries it carries the rating cap too (z.ratingMapper): a
-token chino-api takes without the claim would not cap its person. Pass the
-realm import (z.realmImport, parsed).
+Every client that carries it carries a person's rights too (z.rights): a token
+chino-api takes without the claims would not limit its person. Pass the realm
+import (z.realmImport, parsed).
 */}}
 {{- define "z.audienceMapper" -}}
 {{- include "z.importMapper" (dict "import" . "name" "audience-chino") -}}

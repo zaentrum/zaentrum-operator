@@ -199,10 +199,10 @@ func settingsOf(t *testing.T, s string) map[string]string {
 // The realm Job keeps an existing realm as the import makes a new one: the
 // people client — made from the import's own representation, signing in as
 // the import says, with the Secret's secret, its service account's roles
-// exactly the import's — and the rating cap — the attribute as the import's
-// user profile declares it, the mapper on exactly the clients the import
-// gives it, with the import's config. One derivation, two readers.
-func TestRealmJobKeepsThePeopleClientAndTheRatingCap(t *testing.T) {
+// exactly the import's — and a person's rights — each attribute as the
+// import's user profile declares it, each mapper on exactly the clients the
+// import gives it, with the import's config. One derivation, two readers.
+func TestRealmJobKeepsThePeopleClientAndTheRights(t *testing.T) {
 	for name, p := range redirectProfiles() {
 		objs := renderCR(t, p.cr)
 		realm := realmImport(t, objs)
@@ -224,56 +224,68 @@ func TestRealmJobKeepsThePeopleClientAndTheRatingCap(t *testing.T) {
 			strings.Fields(env["PEOPLE_ROLES"].Value), "%s: exactly the import's roles", name)
 		secretRef(t, env, "PEOPLE_CLIENT_SECRET", "zaentrum-people", "client-secret")
 
-		var rated []string
-		var mapper map[string]any
-		for _, c := range realm["clients"].([]any) {
-			cm := c.(map[string]any)
-			if m := mappersNamed(cm, "max-rating"); len(m) == 1 {
-				rated = append(rated, cm["clientId"].(string))
-				mapper = m[0]
+		mappers := jobMappers(t, env)
+		require.NotEmpty(t, mappers, name)
+		for _, m := range mappers {
+			mapperName := m.Mapper["name"].(string)
+			var on []string
+			var mapper map[string]any
+			for _, c := range realm["clients"].([]any) {
+				cm := c.(map[string]any)
+				if found := mappersNamed(cm, mapperName); len(found) == 1 {
+					on = append(on, cm["clientId"].(string))
+					mapper = found[0]
+				}
 			}
+			sort.Strings(on)
+			assert.Equal(t, chinoClients, on, "%s: %s", name, mapperName)
+			assert.Equal(t, on, m.Clients, "%s: %s", name, mapperName)
+			assert.Equal(t, mapper, m.Mapper, "%s: %s is made as the import makes it", name, mapperName)
+			config := map[string]string{}
+			for k, v := range mapper["config"].(map[string]any) {
+				config[k] = v.(string)
+			}
+			assert.Equal(t, config, m.Config, "%s: %s: the config the Job checks is the mapper's", name, mapperName)
 		}
-		sort.Strings(rated)
-		assert.Equal(t, chinoClients, rated, name)
-		assert.Equal(t, rated, strings.Fields(env["RATING_CLIENTS"].Value), name)
-		var jobMapper map[string]any
-		require.NoError(t, json.Unmarshal([]byte(env["RATING_MAPPER_JSON"].Value), &jobMapper), name)
-		assert.Equal(t, mapper, jobMapper, name)
-		config := map[string]string{}
-		for k, v := range mapper["config"].(map[string]any) {
-			config[k] = v.(string)
-		}
-		assert.Equal(t, config, settingsOf(t, env["RATING_MAPPER_CONFIG"].Value), "%s: the config the Job checks is the mapper's", name)
 
-		var attribute map[string]any
-		require.NoError(t, json.Unmarshal([]byte(env["PROFILE_ATTRIBUTE"].Value), &attribute), name)
-		assert.Equal(t, profileAttribute(t, realm, "max_rating"), attribute, name)
-		// The check is a projection of the attribute, keyed as Keycloak answers
-		// one: name, validations, permissions (view, then edit), multivalued.
-		check := env["PROFILE_ATTRIBUTE_CHECK"].Value
-		var projected map[string]any
-		require.NoError(t, json.Unmarshal([]byte(check), &projected), name)
-		assert.Equal(t, map[string]any{
-			"name": "max_rating", "validations": attribute["validations"], "multivalued": false,
-			"permissions": attribute["permissions"],
-		}, projected, name)
-		assert.True(t, strings.HasPrefix(check, `{"name":"max_rating","validations":{"integer":{"max":21,"min":0}},"permissions":{"view":["admin"],"edit":["admin"]}`),
-			"%s: in Keycloak's order: %s", name, check)
+		attributes := jobAttributes(t, env)
+		require.NotEmpty(t, attributes, name)
+		for _, a := range attributes {
+			attrName := a.Attribute["name"].(string)
+			assert.Equal(t, profileAttribute(t, realm, attrName), a.Attribute, "%s: %s", name, attrName)
+			// The check is a projection of the attribute, keyed as Keycloak
+			// answers one: name, validations, permissions (view, then edit),
+			// multivalued.
+			var projected map[string]any
+			require.NoError(t, json.Unmarshal([]byte(a.Check), &projected), "%s: %s", name, attrName)
+			assert.Equal(t, map[string]any{
+				"name": attrName, "validations": a.Attribute["validations"], "multivalued": a.Attribute["multivalued"],
+				"permissions": a.Attribute["permissions"],
+			}, projected, "%s: %s", name, attrName)
+			assert.True(t, strings.HasPrefix(a.Check, `{"name":"`+attrName+`","validations":`), "%s: in Keycloak's order: %s", name, a.Check)
+			assert.True(t, strings.HasSuffix(a.Check, fmt.Sprintf(`"permissions":{"view":["admin"],"edit":["admin"]},"multivalued":%v}`, a.Attribute["multivalued"])),
+				"%s: in Keycloak's order: %s", name, a.Check)
+		}
+		assert.Equal(t, `{"name":"max_rating","validations":{"integer":{"max":21,"min":0}},"permissions":{"view":["admin"],"edit":["admin"]},"multivalued":false}`,
+			attributes[0].Check, "%s: the cap, checked as before", name)
 		assert.Equal(t, realm["passwordPolicy"], env["PASSWORD_POLICY"].Value, name)
 	}
 }
 
-// chino-api takes a token for its audience, chino, and caps its person by the
-// claim max_rating alone. So the clients whose tokens carry that audience — the
+// chino-api takes a token for its audience, chino, and limits its person by
+// the claims alone. So the clients whose tokens carry that audience — the
 // apps', the portal's, and the CLI's, whose requests portal-api forwards to
 // chino-api (an admin deleting someone's data) — are exactly those that carry
-// the rating cap, in a new realm as the import makes it and in one that
-// exists, as the realm Job keeps it: the same mapper, from the import, on
-// exactly those clients, and the cap kept first.
-func TestRealmTokensChinoAPITakesCarryTheRatingCap(t *testing.T) {
+// the rights, in a new realm as the import makes it and in one that exists,
+// as the realm Job keeps it: the same mappers, from the import, on exactly
+// those clients, and the rights kept first.
+func TestRealmTokensChinoAPITakesCarryTheRights(t *testing.T) {
 	for name, p := range redirectProfiles() {
 		objs := renderCR(t, p.cr)
 		realm := realmImport(t, objs)
+		env := envByName(realmJob(t, p.cr).Spec.Template.Spec.Containers[0])
+		rights := jobMappers(t, env)
+		require.NotEmpty(t, rights, name)
 
 		var audienced []string
 		var mapper map[string]any
@@ -290,7 +302,10 @@ func TestRealmTokensChinoAPITakesCarryTheRatingCap(t *testing.T) {
 				assert.Equal(t, mapper, m[0], "%s: %s's audience mapper is everyone's", name, id)
 			}
 			mapper = m[0]
-			assert.Len(t, mappersNamed(cm, "max-rating"), 1, "%s: %s's tokens are chino-api's, and carry no cap", name, id)
+			for _, right := range rights {
+				assert.Len(t, mappersNamed(cm, right.Mapper["name"].(string)), 1, "%s: %s's tokens are chino-api's, and carry no %s",
+					name, id, right.Mapper["name"])
+			}
 		}
 		sort.Strings(audienced)
 		assert.Equal(t, chinoClients, audienced, "%s: the clients whose tokens chino-api takes", name)
@@ -305,25 +320,26 @@ func TestRealmTokensChinoAPITakesCarryTheRatingCap(t *testing.T) {
 		assert.Equal(t, "false", config["id.token.claim"], name)
 
 		// The realm Job keeps an existing realm so, from the same import.
-		env := envByName(realmJob(t, p.cr).Spec.Template.Spec.Containers[0])
 		assert.Equal(t, audienced, strings.Fields(env["AUDIENCE_CLIENTS"].Value), name)
-		assert.Equal(t, strings.Fields(env["RATING_CLIENTS"].Value), strings.Fields(env["AUDIENCE_CLIENTS"].Value),
-			"%s: the Job caps every client it gives the audience", name)
+		for _, right := range rights {
+			assert.Equal(t, right.Clients, strings.Fields(env["AUDIENCE_CLIENTS"].Value),
+				"%s: the Job puts %s on every client it gives the audience", name, right.Mapper["name"])
+		}
 		var jobMapper map[string]any
 		require.NoError(t, json.Unmarshal([]byte(env["AUDIENCE_MAPPER_JSON"].Value), &jobMapper), name)
 		assert.Equal(t, mapper, jobMapper, "%s: the mapper is made as the import makes it", name)
 		assert.Equal(t, config, settingsOf(t, env["AUDIENCE_MAPPER_CONFIG"].Value), "%s: the config the Job checks is the mapper's", name)
 	}
 
-	// The cap first, then the audience: a run that stops on the way never
-	// leaves a client with the audience and without the cap.
+	// The rights first, then the audience: a run that stops on the way never
+	// leaves a client with the audience and without the rights.
 	script, err := os.ReadFile("../../platform/chart/files/realm-config.sh")
 	require.NoError(t, err)
-	capped := strings.Index(string(script), `keep_mapper "$RATING_MAPPER_JSON"`)
+	limited := strings.Index(string(script), `keep_mapper "$mapper"`)
 	audience := strings.Index(string(script), `keep_mapper "$AUDIENCE_MAPPER_JSON"`)
-	require.Positive(t, capped, "the realm Job keeps the rating cap")
+	require.Positive(t, limited, "the realm Job keeps the rights")
 	require.Positive(t, audience, "the realm Job keeps the audience")
-	assert.Less(t, capped, audience, "the rating cap is kept before the audience")
+	assert.Less(t, limited, audience, "the rights are kept before the audience")
 }
 
 // container is a Deployment's first container, typed.

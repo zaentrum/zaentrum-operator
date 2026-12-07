@@ -35,7 +35,8 @@ import (
 // It keeps the realm in <dir>/realm.json, with the mail password as it was
 // given; logs each call's arguments to calls.log and each write to
 // writes.log; and fails a call whose arguments or body hold kcadmFail, saying
-// kcadmWhy, in which {body} is the body it was given.
+// kcadmWhy, in which {body} is the body it was given. What it answers of the
+// realm's clients and user profile is in kcadm_clients_test.go.
 const (
 	kcadmDir  = "ZAENTRUM_TEST_KCADM"
 	kcadmFail = "ZAENTRUM_TEST_KCADM_FAIL"
@@ -73,7 +74,8 @@ func fakeKcadm(dir string, args []string, stdin io.Reader, stdout, stderr io.Wri
 	if len(args) >= 2 && args[0] == "config" && args[1] == "credentials" {
 		return 0
 	}
-	if len(args) < 2 || !strings.HasPrefix(args[1], "realms/") {
+	inRealm := len(args) >= 2 && (args[1] == "clients" || strings.HasPrefix(args[1], "clients/") || args[1] == "users/profile")
+	if len(args) < 2 || !strings.HasPrefix(args[1], "realms/") && !inRealm {
 		fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
 		return 2
 	}
@@ -88,6 +90,9 @@ func fakeKcadm(dir string, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprintln(stderr, strings.ReplaceAll(why, "{body}", string(body)))
 		return 1
+	}
+	if inRealm {
+		return fakeKcadmInRealm(dir, args, body, stdout, stderr)
 	}
 	realm := loadRealm(dir)
 	switch args[0] {
@@ -454,7 +459,7 @@ func (r *realmRun) run(steps []string, summaries []string, env map[string]string
 	var src strings.Builder
 	src.WriteString("set -euo pipefail\nset -f\n")
 	src.WriteString(scriptPart(r.t, "setup"))
-	for _, h := range []string{"fail", "kc", "why", "js"} {
+	for _, h := range []string{"fail", "kc", "why", "js", "client_id", "keep_mapper"} {
 		src.WriteString(scriptPart(r.t, h))
 	}
 	for _, s := range steps {
@@ -494,8 +499,9 @@ func (r *realmRun) run(steps []string, summaries []string, env map[string]string
 }
 
 // scriptPart is a part of the realm script as the chart ships it: setup, the
-// lines from realm= to the error file; a helper, fail, kc, why or js; or a
-// step, from its first comment line to the line before the next step's.
+// lines from realm= to the error file; a helper, fail, kc, why, js, client_id
+// or keep_mapper; or a step, from its first comment line to the line before
+// the next step's.
 func scriptPart(t *testing.T, name string) string {
 	t.Helper()
 	raw, err := os.ReadFile("../../platform/chart/files/realm-config.sh")
@@ -517,7 +523,7 @@ func scriptPart(t *testing.T, name string) string {
 	case "setup":
 		start = index(0, "realm=${REALM:-zaentrum}")
 		end = index(start, `: >"$err"`) + 1
-	case "fail", "why", "js":
+	case "fail", "why", "js", "client_id", "keep_mapper":
 		start = index(0, name+"() {")
 		end = index(start, "}") + 1
 	case "kc":
@@ -529,6 +535,12 @@ func scriptPart(t *testing.T, name string) string {
 	case "reset":
 		start = index(0, "# The realm's password reset follows")
 		end = index(start+1, `demo=""`)
+	case "rights":
+		start = index(0, "# A person's rights. First the user attributes")
+		end = index(start+1, "# Then the audience that makes those clients' tokens")
+	case "audience":
+		start = index(0, "# Then the audience that makes those clients' tokens")
+		end = index(start+1, "# A person here may have no email")
 	default:
 		t.Fatalf("no part %q", name)
 	}

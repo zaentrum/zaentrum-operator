@@ -52,6 +52,42 @@
       },
       "permissions": { "view": ["admin"], "edit": ["admin"] },
       "multivalued": false
+    },
+    {
+      "name": "libraries",
+      "displayName": "Libraries",
+      "validations": {
+        "pattern": { "pattern": "^[a-z0-9-]{1,32}$" }
+      },
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "multivalued": true
+    },
+    {
+      "name": "downloads",
+      "displayName": "Downloads",
+      "validations": {
+        "options": { "options": ["false"] }
+      },
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "multivalued": false
+    },
+    {
+      "name": "max_height",
+      "displayName": "Highest quality",
+      "validations": {
+        "options": { "options": ["480", "720", "1080", "2160"] }
+      },
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "multivalued": false
+    },
+    {
+      "name": "max_streams",
+      "displayName": "Streams at once",
+      "validations": {
+        "integer": { "min": 1, "max": 10 }
+      },
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "multivalued": false
     }
   ],
   "groups": [

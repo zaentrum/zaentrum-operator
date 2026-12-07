@@ -378,7 +378,7 @@ applied, and once:
 | `zaentrum-keycloak` | `client-secret` | the `zaentrum-manager` client (bundled identity) |
 | `zaentrum-keycloak-admin` | `username` (`admin`), `password`, `realm-admin-password` | the master realm's bootstrap admin; the first administrator's one-time password (bundled identity) |
 | `zaentrum-demo-user` | `password` | the realm import's `${DEMO_USER_PASSWORD}` (bundled identity) |
-| `zaentrum-people` | `client-secret`, `deletion-token` | the `zaentrum-people` client, which portal-api manages the realm's people with; the token chino-api and portal-api delete an account with ([below](#people-and-the-rating-cap)) (bundled identity) |
+| `zaentrum-people` | `client-secret`, `deletion-token` | the `zaentrum-people` client, which portal-api manages the realm's people with; the token chino-api and portal-api delete an account with ([below](#people-and-their-rights)) (bundled identity) |
 | `zaentrum-live-worker` | `token` | the live worker's bearer token, which chino-stream sends ([below](#live-encodes-specliveworker)) (with `spec.liveWorker.enabled`) |
 
 Every value comes from `crypto/rand` and is alphanumeric. Each Secret is owned
@@ -1143,8 +1143,9 @@ authorization code, PKCE and the redirect `cloud.nalet.chino:/oauth/callback`
 with `offline_access` and an audience mapper for `identity.audience`; or one
 `chino` client that does all of it. The CLI's client, `zae`, needs that
 audience mapper too where it is there — portal-api forwards an admin's
-requests to chino-api with the admin's bearer — and, where your clients map a
-`max_rating` claim, that mapper with it.
+requests to chino-api with the admin's bearer — and, where your clients map
+a person's rights (`libraries`, `max_rating`, `downloads`, `max_height`,
+`max_streams`), those mappers with it.
 
 `<origin>` is the public URL, plain `http` beside it where OpenShift Routes
 serve the host (they allow it), and for `chino-web` also `https://<hosts.chino>`
@@ -1169,7 +1170,7 @@ signs in with it, it gets the Secret's password (the operator makes the Secret
 unless secrets are external), or is disabled where there is none. A `demo`
 user with a password of its own is left alone.
 
-### People, and the rating cap
+### People, and their rights
 
 One account per person: an admin adds people on the portal's People page and
 sends each an invite link, where they choose their own password (zaentrum-
@@ -1192,18 +1193,35 @@ user of the realm, the realm's own administrators too; portal-api refuses to
 touch an account that holds a `realm-management` role (the first `admin`), so
 an admin of the platform cannot make themselves one of Keycloak's.
 
-A person's **rating cap** is the user attribute `max_rating`, an age from 0
-to 21. The realm's user profile declares it so that only an admin sees or
-changes it — Keycloak keeps no attribute its profile does not declare — and
-every client whose tokens chino-api takes (`chino-web`, `chino-tv`,
-`chino-mobile`, `zaentrum-web` and `zae`) maps it into the access token as the
-integer claim `max_rating`. No attribute, no claim: no cap. Those five, and
-no other client, also put chino-api's audience, `chino`, into their access
-tokens — the CLI's too, so that what portal-api forwards to chino-api with an
-admin's bearer, deleting someone's data among it, is taken there. The realm
-Job declares the attribute, puts both mappers on each of those clients — the
-cap first, so that no run leaves a client with the audience and without the
-cap — and makes anew one whose config differs. It also turns off the
+A person's **rights** are user attributes, each seen and changed by an admin
+alone, and claims of the same names in the access token:
+
+| Attribute and claim | In the user profile | Mapper | The claim |
+|---|---|---|---|
+| `libraries` | several values, each a library id: 1 to 32 lowercase letters, digits and hyphens | `libraries` | a list of strings |
+| `max_rating` | a whole number from 0 to 21, an age | `max-rating` | a whole number |
+| `downloads` | one value, `false` | `downloads` | `false` |
+| `max_height` | one value of `480`, `720`, `1080`, `2160` | `max-height` | a whole number |
+| `max_streams` | a whole number from 1 to 10 | `max-streams` | a whole number |
+
+The realm's user profile declares them — Keycloak keeps no attribute its
+profile does not declare — and every client whose tokens chino-api takes
+(`chino-web`, `chino-tv`, `chino-mobile`, `zaentrum-web` and `zae`) maps them
+into its access tokens. No attribute, no claim: no limit. The same five
+clients also put the time of the sign-in there, `auth_time` (mapper
+`auth-time`, seconds since 1970), from the sign-in's own session (the note
+`AUTH_TIME` Keycloak keeps with it), so a token an app renewed carries the
+time the person signed in with their password, not the time of the renewal:
+chino-api lets a sign-in of the last 5 minutes stand in for an account's code.
+The imported realm has no client scope `basic`, which would carry it. Those
+five, and no other client, also put chino-api's audience, `chino`, into their
+access tokens — the CLI's too, so that what portal-api forwards to chino-api
+with an admin's bearer, deleting someone's data among it, is taken there. The
+realm Job declares each attribute the profile lacks, or declares otherwise,
+leaving every other attribute as it is; puts each mapper on each of those
+clients — the rights first, so that no run leaves a client with the audience
+and without the rights — and makes anew one whose config differs; and leaves
+every other mapper and every account as it is. It also turns off the
 required action `VERIFY_PROFILE`, which would stop a person without an email
 or a last name at sign-in to ask for them, and gives a realm without a
 password policy the import's, `length(8) and notUsername and notEmail`.
