@@ -101,7 +101,11 @@ in `operator/platform/chart/values-demo.yaml`
 - A real Keycloak behind the realm Job's steps: the steps that run in the tests run against
   a stand-in kcadm, whose answers for a realm's clients, mappers and user profile are in
   the form the script reads, not measured. That Keycloak gives the rights' claims their
-  types, and that a renewed token keeps the sign-in's `auth_time`, is unchecked.
+  types, and that a renewed token keeps the sign-in's `auth_time`, is unchecked. So is
+  what the realm Job's writes assume of a real Keycloak and kcadm: that a protocol mapper
+  is set in place from its whole representation with its id
+  (`update clients/<id>/protocol-mappers/models/<mapper id> -f -`), and that kcadm sets
+  and removes one field of a user profile's attribute by `attributes[<i>].<field>`.
 - The OLM bundle: `operator-bundle.yml`'s `operator-sdk bundle validate` reports warnings
   only.
 - `apps/admin/` and `platform/keycloak/`: CI only builds their images.

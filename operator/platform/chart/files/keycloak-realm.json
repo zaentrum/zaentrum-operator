@@ -348,7 +348,7 @@
             "user.session.note": "AUTH_TIME",
             "claim.name": "auth_time",
             "jsonType.label": "long",
-            "id.token.claim": "true",
+            "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "userinfo.token.claim": "false"
@@ -494,7 +494,7 @@
             "user.session.note": "AUTH_TIME",
             "claim.name": "auth_time",
             "jsonType.label": "long",
-            "id.token.claim": "true",
+            "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "userinfo.token.claim": "false"
@@ -638,7 +638,7 @@
             "user.session.note": "AUTH_TIME",
             "claim.name": "auth_time",
             "jsonType.label": "long",
-            "id.token.claim": "true",
+            "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "userinfo.token.claim": "false"
@@ -783,7 +783,7 @@
             "user.session.note": "AUTH_TIME",
             "claim.name": "auth_time",
             "jsonType.label": "long",
-            "id.token.claim": "true",
+            "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "userinfo.token.claim": "false"
@@ -948,7 +948,7 @@
             "user.session.note": "AUTH_TIME",
             "claim.name": "auth_time",
             "jsonType.label": "long",
-            "id.token.claim": "true",
+            "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
             "userinfo.token.claim": "false"

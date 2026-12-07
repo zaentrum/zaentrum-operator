@@ -1213,15 +1213,23 @@ clients also put the time of the sign-in there, `auth_time` (mapper
 `AUTH_TIME` Keycloak keeps with it), so a token an app renewed carries the
 time the person signed in with their password, not the time of the renewal:
 chino-api lets a sign-in of the last 5 minutes stand in for an account's code.
-The imported realm has no client scope `basic`, which would carry it. Those
-five, and no other client, also put chino-api's audience, `chino`, into their
-access tokens — the CLI's too, so that what portal-api forwards to chino-api
-with an admin's bearer, deleting someone's data among it, is taken there. The
-realm Job declares each attribute the profile lacks, or declares otherwise,
-leaving every other attribute as it is; puts each mapper on each of those
+It goes into the access token alone, never the ID token: the web apps' OIDC
+library compares each renewed ID token's `auth_time` with the one it stored,
+and fails the renewal where they differ. The imported realm has no client
+scope `basic`, which would carry it. Those five, and no other client, also put
+chino-api's audience, `chino`, into their access tokens — the CLI's too, so
+that what portal-api forwards to chino-api with an admin's bearer, deleting
+someone's data among it, is taken there. The realm Job declares each
+attribute the profile lacks at its end; of one the profile declares otherwise
+it sets the validations, who may see and change it, whether it takes several
+and that it is not required, keeping its display name, annotations and group;
+every other attribute stays as it is. It puts each mapper on each of those
 clients — the rights first, so that no run leaves a client with the audience
-and without the rights — and makes anew one whose config differs; and leaves
-every other mapper and every account as it is. It also turns off the
+and without the rights — and sets in place one whose config differs. One of
+another kind it makes anew, and takes the audience off that client before,
+so that a make that fails leaves tokens chino-api refuses rather than ones
+without the right; the audience comes back last. It leaves every other mapper
+and every account as it is. It also turns off the
 required action `VERIFY_PROFILE`, which would stop a person without an email
 or a last name at sign-in to ask for them, and gives a realm without a
 password policy the import's, `length(8) and notUsername and notEmail`.

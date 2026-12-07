@@ -142,8 +142,8 @@ func TestPC1TheUserProfileDeclaresEveryRight(t *testing.T) {
 // and the Target's type, and the time of the sign-in as auth_time: a number
 // of seconds, the sign-in session's own (the note AUTH_TIME Keycloak sets
 // when the person signs in), so that a renewed token carries the time of the
-// sign-in it goes back to. The realm Job keeps the same mappers on the same
-// clients.
+// sign-in it goes back to — in the access token alone, never in the ID token.
+// The realm Job keeps the same mappers on the same clients.
 func TestPC1TheTokensChinoAPITakesCarryEveryRightAndTheSignIn(t *testing.T) {
 	for name, objs := range pc1Renders(t) {
 		realm := realmImport(t, objs)
@@ -185,9 +185,16 @@ func TestPC1TheTokensChinoAPITakesCarryEveryRightAndTheSignIn(t *testing.T) {
 			assert.Equal(t, "oidc-usersessionmodel-note-mapper", m["protocolMapper"], "%s: %s: from the sign-in's session", name, id)
 			assert.Equal(t, map[string]any{
 				"user.session.note": "AUTH_TIME", "claim.name": "auth_time", "jsonType.label": "long",
-				"access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true",
+				"access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true",
 				"userinfo.token.claim": "false",
-			}, m["config"], "%s: %s: seconds since 1970, in the access token chino-api reads and the ID token an app reads", name, id)
+			}, m["config"], "%s: %s: seconds since 1970, in the access token chino-api reads", name, id)
+			// Never in the ID token: the web apps' OIDC library compares a renewed
+			// ID token's auth_time with the one it stored, and throws where they
+			// differ — every open session at the upgrade, and the other apps of a
+			// browser after a fresh sign-in in one of them.
+			config := m["config"].(map[string]any)
+			assert.Equal(t, "false", config["id.token.claim"], "%s: %s: auth_time stays out of the ID token", name, id)
+			assert.Equal(t, "false", config["userinfo.token.claim"], "%s: %s: and out of the userinfo answer", name, id)
 			if seen["auth-time"] != nil {
 				assert.Equal(t, seen["auth-time"], m, "%s: %s: auth-time is everyone's", name, id)
 			}
@@ -408,15 +415,41 @@ func TestPC1TheRightsStepRuns(t *testing.T) {
 		assert.Empty(t, r.writes(), "the Job's checks are what the import makes")
 	})
 
-	t.Run("P.C1 an attribute declared otherwise, or a mapper made otherwise, is set so in its place", func(t *testing.T) {
+	t.Run("P.C1 an attribute declared otherwise is set so in its place, keeping an admin's name, annotations and group", func(t *testing.T) {
 		clients, profile := pc1Realm(t, nil)
 		attrs := profile["attributes"].([]any)
 		require.Equal(t, "libraries", attrs[5].(map[string]any)["name"])
-		attrs[5] = map[string]any{"name": "libraries", "multivalued": false,
+		attrs[5] = map[string]any{"name": "libraries", "multivalued": false, "displayName": "Shelves",
+			"annotations": map[string]any{"inputType": "multiselect"}, "group": "user-metadata",
+			"required":    map[string]any{"roles": []any{"user"}},
 			"permissions": map[string]any{"view": []any{"admin", "user"}, "edit": []any{"admin", "user"}}}
+		r := newRealmRun(t, anImportedRealm())
+		r.setClients(clients)
+		r.setProfile(profile)
+		out := rightsRun(r, job)
+		require.Zero(t, out.exit, out.stderr)
+		assert.Equal(t, "set the user attributes libraries as declared", out.said["profile"])
+		assert.Equal(t, []string{"profile [5] libraries: validations permissions multivalued -required"}, r.writes())
+		want := deepCopy(declaration("libraries")).(map[string]any)
+		want["displayName"] = "Shelves"
+		want["annotations"] = map[string]any{"inputType": "multiselect"}
+		want["group"] = "user-metadata"
+		assert.Equal(t, want, r.profile()["attributes"].([]any)[5], "in its place: the platform's part as declared, the admin's kept")
+
+		r.set(r.realm())
+		again := rightsRun(r, job)
+		require.Zero(t, again.exit, again.stderr)
+		assert.Empty(t, r.writes(), "and so the next run finds it")
+	})
+
+	t.Run("P.C1 a mapper made otherwise is set so in place, the client never without it", func(t *testing.T) {
+		clients, profile := pc1Realm(t, nil)
+		var id any
 		for _, c := range clients {
 			if c.ClientID == "chino-tv" {
-				mapperOf(c, "downloads")["config"].(map[string]any)["jsonType.label"] = "String"
+				m := mapperOf(c, "downloads")
+				m["config"].(map[string]any)["jsonType.label"] = "String"
+				id = m["id"]
 			}
 		}
 		r := newRealmRun(t, anImportedRealm())
@@ -424,10 +457,67 @@ func TestPC1TheRightsStepRuns(t *testing.T) {
 		r.setProfile(profile)
 		out := rightsRun(r, job)
 		require.Zero(t, out.exit, out.stderr)
-		assert.Equal(t, "set the user attributes libraries as declared", out.said["profile"])
-		assert.Equal(t, []string{"profile [5] libraries", "mapper delete chino-tv downloads", "mapper create chino-tv downloads"}, r.writes())
-		assert.Equal(t, declaration("libraries"), r.profile()["attributes"].([]any)[5], "in its place")
-		assert.Equal(t, wantMappers["downloads"], withoutID(mapperOf(r.clients()["chino-tv"], "downloads")))
+		assert.Equal(t, []string{"mapper update chino-tv downloads"}, r.writes(), "no delete: the client is never without it")
+		m := mapperOf(r.clients()["chino-tv"], "downloads")
+		assert.Equal(t, id, m["id"], "the same mapper")
+		assert.Equal(t, wantMappers["downloads"], withoutID(m))
+		assert.Contains(t, out.stdout, "realm-config: chino-tv: the mapper downloads puts the claim downloads into its access tokens, set in place")
+	})
+
+	// A max-rating of another kind — a hardcoded claim someone put in its
+	// place, say — cannot be set in place.
+	otherKind := func(clients []*fakeClient) {
+		for _, c := range clients {
+			if c.ClientID == "chino-tv" {
+				m := mapperOf(c, "max-rating")
+				m["protocolMapper"] = "oidc-hardcoded-claim-mapper"
+				m["config"] = map[string]any{"claim.name": "max_rating", "claim.value": "21", "jsonType.label": "int", "access.token.claim": "true"}
+			}
+		}
+	}
+
+	t.Run("P.C1 a mapper of another kind is made anew, its client without the audience until the audience step", func(t *testing.T) {
+		clients, profile := pc1Realm(t, nil)
+		otherKind(clients)
+		r := newRealmRun(t, anImportedRealm())
+		r.setClients(clients)
+		r.setProfile(profile)
+		out := rightsRun(r, job)
+		require.Zero(t, out.exit, out.stderr)
+		assert.Equal(t, []string{
+			"mapper delete chino-tv audience-chino", "mapper delete chino-tv max-rating", "mapper create chino-tv max-rating",
+			"mapper create chino-tv audience-chino",
+		}, r.writes(), "the audience off first, the mapper made anew, the audience back last")
+		tv := r.clients()["chino-tv"]
+		assert.Equal(t, wantMappers["max-rating"], withoutID(mapperOf(tv, "max-rating")))
+		assert.Equal(t, wantMappers["audience-chino"], withoutID(mapperOf(tv, "audience-chino")))
+	})
+
+	t.Run("P.C1 a make that fails after a mapper of another kind leaves the client without the audience", func(t *testing.T) {
+		clients, profile := pc1Realm(t, nil)
+		otherKind(clients)
+		r := newRealmRun(t, anImportedRealm())
+		r.setClients(clients)
+		r.setProfile(profile)
+		env := map[string]string{kcadmFail: `"name":"max-rating"`}
+		for k, v := range job {
+			env[k] = v
+		}
+		out := rightsRun(r, env)
+		assert.Equal(t, 1, out.exit)
+		assert.Equal(t, "cannot give the client chino-tv the mapper max-rating: HTTP error 500", out.termination)
+		tv := r.clients()["chino-tv"]
+		assert.Nil(t, mapperOf(tv, "max-rating"))
+		assert.Nil(t, mapperOf(tv, "audience-chino"), "chino-api takes none of its tokens: no uncapped person")
+		for _, other := range []string{"chino-mobile", "chino-web", "zae", "zaentrum-web"} {
+			assert.NotNil(t, mapperOf(r.clients()[other], "audience-chino"), "%s keeps its audience", other)
+		}
+
+		r.set(r.realm())
+		out = rightsRun(r, job)
+		require.Zero(t, out.exit, out.stderr)
+		assert.Equal(t, []string{"mapper create chino-tv max-rating", "mapper create chino-tv audience-chino"}, r.writes(),
+			"the next run makes the cap, then gives the audience back")
 	})
 
 	t.Run("P.C1 a run that stops on a right gives no client the audience", func(t *testing.T) {

@@ -27,18 +27,24 @@
 # Then a person's rights: the user attributes max_rating, libraries,
 # downloads, max_height and max_streams, each declared in the realm's user
 # profile as PROFILE_ATTRIBUTES says — Keycloak keeps no attribute its profile
-# does not declare — so that only an admin sees or changes it. One the profile
-# declares otherwise is declared so in its place; every other attribute of the
-# profile, one an admin declared among them, stays. Then each protocol mapper
-# of TOKEN_MAPPERS on each of its clients: the ones that put those attributes
-# into the access token as claims of the same names, and the one that puts the
-# time of the sign-in there, auth_time, from the sign-in's session, so that a
-# renewed token says when its person signed in, not when it was renewed. A
-# mapper of that name whose kind or config is not as the line says is made
-# anew; every other mapper of the client stays. Then, the same way, on each
-# client of AUDIENCE_CLIENTS the mapper AUDIENCE_MAPPER_JSON that makes its
-# access tokens ones chino-api takes (the audience chino) — after the rights,
-# so that no run gives a client that audience before the rights. The realm
+# does not declare — so that only an admin sees or changes it. Of one the
+# profile declares otherwise, the platform's part is set in its place — its
+# validations, who may see and change it, whether it takes several, and that
+# it is not required — and its name to show, annotations and group stay; every
+# other attribute of the profile, one an admin declared among them, stays.
+# Then each protocol mapper of TOKEN_MAPPERS on each of its clients: the ones
+# that put those attributes into the access token as claims of the same names,
+# and the one that puts the time of the sign-in there, auth_time, from the
+# sign-in's session, so that a renewed token says when its person signed in,
+# not when it was renewed. A mapper of that name whose config is not as the
+# line says is set so in place. One of another kind is made anew, and the
+# client loses the audience first, so that a make that fails leaves it with
+# tokens chino-api refuses, never ones it takes without the right. Every other
+# mapper of the client stays. Then, the same way, on each client of
+# AUDIENCE_CLIENTS the mapper AUDIENCE_MAPPER_JSON that makes its access tokens
+# ones chino-api takes (the audience chino) — after the rights, so that no run
+# gives a client that audience before the rights, and back to a client that
+# lost it above. The realm
 # stops asking people at sign-in to complete their profile (the required action
 # VERIFY_PROFILE): a person here may have no email, and a child no last name.
 # And a realm without a password policy gets PASSWORD_POLICY.
@@ -261,13 +267,18 @@ client_id() {
 }
 
 # keep_mapper gives each client of $3 the protocol mapper $1 — its
-# representation, as the realm import has it — and makes anew one of that name
-# whose kind or config is not $2 (space-separated name=value); a mapper that is
-# so already is left alone. $4 says what the mapper does, for the log, and $5
-# names where $1 came from. The clients it gave the mapper are left in
-# $mapped, those the realm lacks in $unmapped.
+# representation, as the realm import has it — and sets one of that name whose
+# config is not $2 (space-separated name=value) to $1 in place, its id kept; a
+# mapper that is so already is left alone. One of that name and another kind
+# cannot be set so: it is removed and made anew, and where $6 names a mapper —
+# the one that makes the client's tokens ones chino-api takes — the client
+# loses that one first, so that a make that fails leaves tokens chino-api
+# refuses rather than ones it takes without this mapper's claim; the audience
+# step gives it back. $4 says what the mapper does, for the log, and $5 names
+# where $1 came from. The clients it gave the mapper are left in $mapped,
+# those the realm lacks in $unmapped.
 keep_mapper() {
-	local json=$1 config=$2 clients=$3 what=$4 from=$5 mapper kind client id models mid have as_wanted pair
+	local json=$1 config=$2 clients=$3 what=$4 from=$5 guard=${6:-} mapper kind client id models mid gid have same_kind as_wanted pair
 	mapped=() unmapped=()
 	[[ $json =~ \"name\":\"([^\"]+)\" ]] ||
 		fail "$from names no mapper"
@@ -287,13 +298,32 @@ keep_mapper() {
 		if [ -n "$mid" ]; then
 			have=$(kc get "clients/$id/protocol-mappers/models/$mid" -r "$realm") ||
 				fail "cannot read the mapper $mapper of the client $client: $(why)"
-			as_wanted=true
-			grep -qF "\"protocolMapper\" : \"$kind\"" <<<"$have" || as_wanted=false
+			same_kind=true
+			grep -qF "\"protocolMapper\" : \"$kind\"" <<<"$have" || same_kind=false
+			as_wanted=$same_kind
 			for pair in $config; do
 				grep -qF "\"${pair%%=*}\" : \"${pair#*=}\"" <<<"$have" || as_wanted=false
 			done
 			if $as_wanted; then
 				continue
+			fi
+			if $same_kind; then
+				# Set in place: Keycloak takes the whole representation, with
+				# the mapper's id, and the client never goes without it.
+				printf '{"id":%s,%s' "$(js "$mid")" "${json#\{}" |
+					kc update "clients/$id/protocol-mappers/models/$mid" -r "$realm" -f - ||
+					fail "cannot set the mapper $mapper of the client $client: $(why)"
+				echo "realm-config: $client: the mapper $mapper $what, set in place"
+				mapped+=("$client")
+				continue
+			fi
+			if [ -n "$guard" ]; then
+				gid=$(printf '%s\n' "$models" | sed -n "s/^\([^,]*\),$guard\$/\1/p" | head -n 1)
+				if [ -n "$gid" ]; then
+					kc delete "clients/$id/protocol-mappers/models/$gid" -r "$realm" ||
+						fail "cannot remove the mapper $guard of the client $client: $(why)"
+					echo "realm-config: $client: the mapper $guard removed while $mapper is made anew"
+				fi
 			fi
 			kc delete "clients/$id/protocol-mappers/models/$mid" -r "$realm" ||
 				fail "cannot remove the mapper $mapper of the client $client: $(why)"
@@ -493,7 +523,11 @@ fi
 # the realm's user profile does not declare, and one a person could change
 # would limit nothing. The profile is read once; an attribute whose check is
 # not in it is declared at the end of the list, or, where the profile has one
-# of its name, in its place — every other attribute stays as it is.
+# of its name, the part the check holds is set in its place: its validations,
+# who may see and change it, whether it takes several, and that it is not
+# required. Its name to show, annotations and group stay, as every other
+# attribute does.
+check_form='^[{]"name":"[^"]*","validations":(.*),"permissions":(.*),"multivalued":(true|false)[}]$'
 profile="" declared=() redeclared=()
 if [ -n "${PROFILE_ATTRIBUTES:-}" ]; then
 	have=$(kc get users/profile -r "$realm" \
@@ -522,7 +556,12 @@ if [ -n "${PROFILE_ATTRIBUTES:-}" ]; then
 			declared+=("$attribute")
 			echo "realm-config: declared the user attribute $attribute"
 		else
-			kc update users/profile -r "$realm" -s "attributes[$at]=$declaration" ||
+			[[ $check =~ $check_form ]] ||
+				fail "PROFILE_ATTRIBUTES: the check of $attribute is not of the form the Job reads: $check"
+			validations=${BASH_REMATCH[1]} permissions=${BASH_REMATCH[2]} multivalued=${BASH_REMATCH[3]}
+			kc update users/profile -r "$realm" -s "attributes[$at].validations=$validations" \
+				-s "attributes[$at].permissions=$permissions" -s "attributes[$at].multivalued=$multivalued" \
+				-d "attributes[$at].required" ||
 				fail "cannot set the user attribute $attribute: $(why)"
 			redeclared+=("$attribute")
 			echo "realm-config: set the user attribute $attribute as declared"
@@ -534,14 +573,19 @@ fi
 
 # Then the mappers, on each client whose tokens chino-api takes: the clients
 # people watch through, the portal's and the CLI's. A client the realm lacks
-# was made above, mappers and all, or is not the import's.
-rights=() unrighted=""
+# was made above, mappers and all, or is not the import's. A mapper that has
+# to be made anew takes the audience off its client first (keep_mapper's
+# guard); the audience step below gives it back.
+rights=() unrighted="" guard=""
+if [[ ${AUDIENCE_MAPPER_JSON:-} =~ \"name\":\"([^\"]+)\" ]]; then
+	guard=${BASH_REMATCH[1]}
+fi
 while IFS='|' read -r clients config mapper; do
 	[ -n "$mapper" ] || continue
 	[[ $mapper =~ \"claim\.name\":\"([^\"]+)\" ]] ||
 		fail "TOKEN_MAPPERS: a mapper names no claim: $clients"
 	claim=${BASH_REMATCH[1]}
-	keep_mapper "$mapper" "$config" "$clients" "puts the claim $claim into its access tokens" TOKEN_MAPPERS
+	keep_mapper "$mapper" "$config" "$clients" "puts the claim $claim into its access tokens" TOKEN_MAPPERS "$guard"
 	[ ${#mapped[@]} -eq 0 ] || rights+=("$claim for ${mapped[*]}")
 	for client in ${unmapped[@]+"${unmapped[@]}"}; do
 		case " $unrighted " in
@@ -554,7 +598,8 @@ done <<<"${TOKEN_MAPPERS:-}"
 # Then the audience that makes those clients' tokens ones chino-api takes —
 # after the rights, never before them: chino-api limits a person by the claims
 # alone, and a token it takes without them would limit nobody. A run that
-# failed above has stopped before it gave a client the audience.
+# failed above has stopped before it gave a client the audience; a client that
+# lost it while a mapper was made anew gets it back here.
 audience="" audienced=() unaudienced=()
 if [ -n "${AUDIENCE_MAPPER_JSON:-}" ]; then
 	[[ " ${AUDIENCE_MAPPER_CONFIG:-} " =~ \ included\.custom\.audience=([^ ]+)\  ]] ||

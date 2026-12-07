@@ -28,6 +28,9 @@ import (
 //   - create clients/<id>/protocol-mappers/models -f -: the mapper given,
 //     with an id of its own; one of a name the client has already is refused,
 //     as Keycloak refuses it.
+//   - update clients/<id>/protocol-mappers/models/<mapper id> -f -: the
+//     mapper put in its place as given, which has to carry that id, as the
+//     representation Keycloak makes the mapper anew from does.
 //   - delete clients/<id>/protocol-mappers/models/<mapper id>.
 //   - get users/profile --fields <spec>: the profile projected on the spec,
 //     an attribute's fields in the order of Keycloak's representation of one
@@ -36,14 +39,18 @@ import (
 //     the order they were written, which is the chart's, sorted; with
 //     --format csv --noquotes, the values of the one field asked for, joined
 //     by commas.
-//   - update users/profile -s attributes+=<attribute> or
-//     -s attributes[<i>]=<attribute>: the attribute appended, or put in the
-//     place of the i-th.
+//   - update users/profile -s attributes+=<attribute>,
+//     -s attributes[<i>]=<attribute>, or -s attributes[<i>].<field>=<value>
+//     and -d attributes[<i>].<field>: the attribute appended, put in the place
+//     of the i-th, or that one's fields set and taken out, every other field
+//     of it kept.
 //
 // It keeps the clients in <dir>/clients.json and the profile in
-// <dir>/profile.json, and logs each write to writes.log: "mapper create" or
-// "mapper delete" with the clientId and the mapper's name, or "profile +" or
-// "profile [<i>]" with the attribute's name.
+// <dir>/profile.json, and logs each write to writes.log: "mapper create",
+// "mapper update" or "mapper delete" with the clientId and the mapper's name;
+// "profile +" or "profile [<i>]" with the attribute's name; or, for a write of
+// an attribute's fields, "profile [<i>] <name>:" and the fields, those taken
+// out with a minus.
 
 // fakeClient is a client as the stand-in keeps it.
 type fakeClient struct {
@@ -160,6 +167,31 @@ func fakeKcadmInRealm(dir string, args []string, body []byte, stdout, stderr io.
 		saveJSON(dir, "clients.json", clients)
 		appendLine(dir, "writes.log", fmt.Sprintf("mapper create %s %s", c.ClientID, m["name"]))
 		return 0
+	case args[0] == "update" && len(path) == 5:
+		if has(args, "-m") || !has(args, "-f") {
+			return unanswered()
+		}
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			fmt.Fprintf(stderr, "Failed to parse JSON: %v\n", err)
+			return 1
+		}
+		// Keycloak makes the mapper anew from the representation it is given,
+		// its id among it: one without the mapper's id is no update of it.
+		if m["id"] != path[4] {
+			fmt.Fprintln(stderr, "HTTP error 400: the representation names no id, or another mapper's")
+			return 1
+		}
+		for i, have := range c.ProtocolMappers {
+			if i != at && have["name"] == m["name"] {
+				fmt.Fprintln(stderr, "Conflict: Protocol mapper exists with same name")
+				return 1
+			}
+		}
+		c.ProtocolMappers[at] = m
+		saveJSON(dir, "clients.json", clients)
+		appendLine(dir, "writes.log", fmt.Sprintf("mapper update %s %s", c.ClientID, m["name"]))
+		return 0
 	case args[0] == "delete" && len(path) == 5:
 		name := c.ProtocolMappers[at]["name"]
 		c.ProtocolMappers = append(c.ProtocolMappers[:at], c.ProtocolMappers[at+1:]...)
@@ -196,38 +228,85 @@ func fakeProfile(dir string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, strings.Join(cells, ","))
 		return 0
 	case "update":
-		sets := values(args, "-s")
-		if len(sets) == 0 || has(args, "-f") {
+		sets, deletes := values(args, "-s"), values(args, "-d")
+		if len(sets)+len(deletes) == 0 || has(args, "-f") {
 			fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
 			return 2
 		}
 		attrs, _ := profile["attributes"].([]any)
+		// index reads attributes[<i>] and what follows it: .<field>, or nothing.
+		index := func(path string) (int, string, bool) {
+			rest, ok := strings.CutPrefix(path, "attributes[")
+			if !ok {
+				return 0, "", false
+			}
+			n, field, ok := strings.Cut(rest, "]")
+			i, err := strconv.Atoi(n)
+			if !ok || err != nil || i < 0 || i >= len(attrs) {
+				return 0, "", false
+			}
+			if field != "" && !strings.HasPrefix(field, ".") {
+				return 0, "", false
+			}
+			return i, strings.TrimPrefix(field, "."), true
+		}
+		var said []string
+		at := -1
 		for _, s := range sets {
 			name, v, _ := strings.Cut(s, "=")
-			var a map[string]any
-			if err := json.Unmarshal([]byte(v), &a); err != nil {
-				fmt.Fprintf(stderr, "Failed to parse JSON: %v\n", err)
+			var parsed any
+			if err := json.Unmarshal([]byte(v), &parsed); err != nil {
+				parsed = v
+			}
+			if name == "attributes+" {
+				a, ok := parsed.(map[string]any)
+				if !ok {
+					fmt.Fprintf(stderr, "Failed to parse JSON: %s\n", v)
+					return 1
+				}
+				attrs = append(attrs, a)
+				said = append(said, fmt.Sprintf("+ %s", a["name"]))
+				continue
+			}
+			i, field, ok := index(name)
+			if !ok {
+				fmt.Fprintf(stderr, "Invalid attribute path: %s\n", name)
 				return 1
 			}
-			switch {
-			case name == "attributes+":
-				attrs = append(attrs, a)
-				appendLine(dir, "writes.log", fmt.Sprintf("profile + %s", a["name"]))
-			case strings.HasPrefix(name, "attributes[") && strings.HasSuffix(name, "]"):
-				i, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "attributes["), "]"))
-				if err != nil || i < 0 || i >= len(attrs) {
-					fmt.Fprintf(stderr, "Index out of bounds: %s\n", name)
+			at = i
+			if field == "" {
+				a, ok := parsed.(map[string]any)
+				if !ok {
+					fmt.Fprintf(stderr, "Failed to parse JSON: %s\n", v)
 					return 1
 				}
 				attrs[i] = a
-				appendLine(dir, "writes.log", fmt.Sprintf("profile [%d] %s", i, a["name"]))
-			default:
-				fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
-				return 2
+				said = append(said, fmt.Sprintf("[%d] %s", i, a["name"]))
+				continue
 			}
+			attrs[i].(map[string]any)[field] = parsed
+			said = append(said, field)
+		}
+		for _, d := range deletes {
+			i, field, ok := index(d)
+			if !ok || field == "" {
+				fmt.Fprintf(stderr, "Invalid attribute path: %s\n", d)
+				return 1
+			}
+			at = i
+			delete(attrs[i].(map[string]any), field)
+			said = append(said, "-"+field)
 		}
 		profile["attributes"] = attrs
 		saveJSON(dir, "profile.json", profile)
+		// A write of an attribute's fields is said as one: its place and name,
+		// then the fields set and, with a minus, those taken out.
+		if len(said) > 0 && !strings.HasPrefix(said[0], "+") && !strings.HasPrefix(said[0], "[") {
+			said = []string{fmt.Sprintf("[%d] %s: %s", at, attrs[at].(map[string]any)["name"], strings.Join(said, " "))}
+		}
+		for _, line := range said {
+			appendLine(dir, "writes.log", "profile "+line)
+		}
 		return 0
 	}
 	fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
