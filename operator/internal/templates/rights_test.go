@@ -33,7 +33,7 @@ var pc1Rights = []struct {
 	jsonType    string
 }{
 	{"max_rating", false, map[string]any{"integer": map[string]any{"min": float64(0), "max": float64(21)}}, "max-rating", "int"},
-	{"libraries", true, map[string]any{"pattern": map[string]any{"pattern": "^[a-z0-9-]{1,32}$"}}, "libraries", "String"},
+	{"libraries", true, map[string]any{"pattern": map[string]any{"pattern": "^[a-z][a-z0-9-]{0,31}$"}}, "libraries", "String"},
 	{"downloads", false, map[string]any{"options": map[string]any{"options": []any{"false"}}}, "downloads", "boolean"},
 	{"max_height", false, map[string]any{"options": map[string]any{"options": []any{"480", "720", "1080", "2160"}}}, "max-height", "int"},
 	{"max_streams", false, map[string]any{"integer": map[string]any{"min": float64(1), "max": float64(10)}}, "max-streams", "int"},
@@ -112,13 +112,15 @@ func TestPC1TheUserProfileDeclaresEveryRight(t *testing.T) {
 			profileAttribute(t, realm, own) // Keycloak's own, kept
 		}
 
-		// A library id: 1 to 32 lowercase letters, digits and hyphens.
+		// A library id, as the catalog gives one (spec/catalog/library.md): 1 to
+		// 32 lowercase letters, digits and hyphens, starting with a letter.
 		pattern := profileAttribute(t, realm, "libraries")["validations"].(map[string]any)["pattern"].(map[string]any)["pattern"].(string)
 		id := regexp.MustCompile(pattern)
-		for _, ok := range []string{"kids-movies", "movies", "shows-2", "a", strings.Repeat("a", 32)} {
+		for _, ok := range []string{"kids-movies", "movies", "shows-2", "a", "a-", strings.Repeat("a", 32), "k" + strings.Repeat("9", 31)} {
 			assert.True(t, id.MatchString(ok), "%s: %q is a library id", name, ok)
 		}
-		for _, bad := range []string{"", strings.Repeat("a", 33), "Kids", "kids_movies", "kids movies", "kids,shows", "kïds"} {
+		for _, bad := range []string{"", strings.Repeat("a", 33), "Kids", "kids_movies", "kids movies", "kids,shows", "kïds",
+			"2kids", "-kids", "9", "-"} {
 			assert.False(t, id.MatchString(bad), "%s: %q is no library id", name, bad)
 		}
 	}

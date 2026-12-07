@@ -57,7 +57,7 @@
       "name": "libraries",
       "displayName": "Libraries",
       "validations": {
-        "pattern": { "pattern": "^[a-z0-9-]{1,32}$" }
+        "pattern": { "pattern": "^[a-z][a-z0-9-]{0,31}$" }
       },
       "permissions": { "view": ["admin"], "edit": ["admin"] },
       "multivalued": true

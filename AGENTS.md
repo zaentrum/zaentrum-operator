@@ -89,8 +89,15 @@ in `operator/platform/chart/values-demo.yaml`
   Ready, and its own verification passed) runs on `main` and on a release tag; `ci.yml`'s
   `manifests` job applies only `deploy/base`, an unsupported profile, on kind.
 - The CRD against the Go types: no test regenerates it.
-- The chart's scripts in `operator/platform/chart/files/`, checked as rendered into their
-  Jobs and never run, and the Keycloak theme.
+- Part of the chart's scripts in `operator/platform/chart/files/`, and the Keycloak theme.
+  `postgres-backup.sh`, `postgres-restore.sh`, `postgres-migrate.sh` and `measure-volume.sh`
+  run whole, with bash, against stand-ins for the Postgres tools and `stat`. Of
+  `realm-config.sh`, the steps for the mail settings, the password reset, a person's rights
+  and the audience run against a stand-in for Keycloak's command-line tool, `kcadm`
+  (`internal/templates/kcadm_test.go`); its other steps (the clients' redirects and flows,
+  the people client, `VERIFY_PROFILE`, the password policy, the demo user, where the admin
+  console signs in) and `verify-account.sh` are checked as rendered into their Jobs and
+  never run.
 - A real Keycloak behind the realm Job's steps: the steps that run in the tests run against
   a stand-in kcadm, whose answers for a realm's clients, mappers and user profile are in
   the form the script reads, not measured. That Keycloak gives the rights' claims their

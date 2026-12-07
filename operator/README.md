@@ -1198,7 +1198,7 @@ alone, and claims of the same names in the access token:
 
 | Attribute and claim | In the user profile | Mapper | The claim |
 |---|---|---|---|
-| `libraries` | several values, each a library id: 1 to 32 lowercase letters, digits and hyphens | `libraries` | a list of strings |
+| `libraries` | several values, each a library id: 1 to 32 lowercase letters, digits and hyphens, starting with a letter | `libraries` | a list of strings |
 | `max_rating` | a whole number from 0 to 21, an age | `max-rating` | a whole number |
 | `downloads` | one value, `false` | `downloads` | `false` |
 | `max_height` | one value of `480`, `720`, `1080`, `2160` | `max-height` | a whole number |
