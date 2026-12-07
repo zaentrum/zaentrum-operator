@@ -239,7 +239,6 @@ func (r *ZaentrumReconciler) ensureSecrets(ctx context.Context, z *zaentrumv1alp
 		if ps.needed != nil && !ps.needed(z) {
 			continue
 		}
-		names = append(names, ps.name)
 		keys, generated, err := r.ensureSecret(ctx, z, ps)
 		if errors.Is(err, errNotOurs) {
 			// The pass key's Secret, made by somebody else: left as it is,
@@ -250,6 +249,8 @@ func (r *ZaentrumReconciler) ensureSecrets(ctx context.Context, z *zaentrumv1alp
 					"delete it, and the operator makes the key", ps.name, labelGenerated))
 			continue
 		}
+		// Only a Secret the operator keeps is named among those it keeps.
+		names = append(names, ps.name)
 		provided = provided || !generated
 		if err != nil {
 			setCondition(z, condTypeSecretsGenerated, metav1.ConditionFalse, "Error",
