@@ -71,7 +71,7 @@ func TestWithoutTLSTheHostsAreServedAsBefore(t *testing.T) {
 	require.NotEmpty(t, routes)
 	for name, tls := range routes {
 		policy := "Allow"
-		if name == "chino-sub-root" || name == "chino-sub-api" || name == "chino-sub-auth-callback" {
+		if name == "chino-sub-root" || name == "chino-sub-api" || name == "chino-sub-contributions" || name == "chino-sub-auth-callback" {
 			policy = "Redirect"
 		}
 		assert.Equal(t, map[string]interface{}{"termination": "edge", "insecureEdgeTerminationPolicy": policy}, tls, name)
@@ -116,6 +116,20 @@ func TestTLSFromASecretServesTheHostsOverHTTPS(t *testing.T) {
 	sub := typedIngress(t, objs, "chino-subdomain")
 	require.Len(t, sub.Spec.TLS, 1)
 	assert.Equal(t, networkingv1.IngressTLS{Hosts: []string{"watch.example.org"}, SecretName: "media-cert"}, sub.Spec.TLS[0])
+	// The apps ask portal-api for what the addons add on their own origin:
+	// that one path is portal-api's on chino's host, the rest of /api chino-api's.
+	backends := map[string]string{}
+	for _, r := range sub.Spec.Rules {
+		for _, p := range r.HTTP.Paths {
+			backends[p.Path] = p.Backend.Service.Name
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"/api/portal/contributions": "portal-api",
+		"/api":                      "chino-api",
+		"/auth/callback":            "chino-web",
+		"/":                         "chino-web",
+	}, backends)
 }
 
 // On OpenShift the Routes, which cannot name a Secret, carry the certificate

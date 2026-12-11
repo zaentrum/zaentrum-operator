@@ -120,6 +120,14 @@ spec:
     - host: {{ .Values.routing.hosts.chino }}
       http:
         paths:
+          # What the server's addons add to the apps, asked of portal-api on
+          # the apps' own origin (the Routes' chino-sub-contributions).
+          - path: /api/portal/contributions
+            pathType: Prefix
+            backend:
+              service:
+                name: portal-api
+                port: { name: http }
           - path: /api
             pathType: Prefix
             backend:

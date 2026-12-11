@@ -247,6 +247,28 @@ func TestRenderSharedBetaProfile(t *testing.T) {
 	assert.Nil(t, find(t, objs, "Deployment", "keycloak"), "external identity")
 	assert.NotNil(t, find(t, objs, "Route", "chino-sub-root"), "chino subdomain route")
 	assert.NotNil(t, find(t, objs, "Route", "chino-sub-api"), "chino subdomain api route")
+	// The apps ask portal-api for what the addons add on their own origin:
+	// that one path of portal-api is on chino's host, the rest of /api stays
+	// chino-api's.
+	contrib := find(t, objs, "Route", "chino-sub-contributions")
+	require.NotNil(t, contrib, "chino subdomain route to portal-api's contributions")
+	host, _, _ := unstructured.NestedString(contrib.Object, "spec", "host")
+	path, _, _ := unstructured.NestedString(contrib.Object, "spec", "path")
+	svc, _, _ := unstructured.NestedString(contrib.Object, "spec", "to", "name")
+	assert.Equal(t, "chino.example.com", host)
+	assert.Equal(t, "/api/portal/contributions", path)
+	assert.Equal(t, "portal-api", svc)
+	for _, o := range objs {
+		if o.GetKind() != "Route" || o.GetName() == "chino-sub-contributions" {
+			continue
+		}
+		h, _, _ := unstructured.NestedString(o.Object, "spec", "host")
+		p, _, _ := unstructured.NestedString(o.Object, "spec", "path")
+		s, _, _ := unstructured.NestedString(o.Object, "spec", "to", "name")
+		if h == "chino.example.com" {
+			assert.NotEqual(t, "portal-api", s, "no other route of chino's host reaches portal-api: %s %s", o.GetName(), p)
+		}
+	}
 	// On a host of its own the SPA is laid out at /: under /chino of the main
 	// host it would answer a page whose assets that host does not have.
 	assert.Nil(t, find(t, objs, "Route", "zaentrum-demo-chino"), "no /chino on the main host beside chino's own")

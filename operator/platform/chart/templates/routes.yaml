@@ -213,6 +213,23 @@ spec:
   port: { targetPort: http }
   {{- include "z.routeTLS" (dict "root" $ "policy" "Redirect") | nindent 2 }}
 ---
+# What the server's addons add to the apps (docs/chino, addons in the apps):
+# the apps ask portal-api for it on the origin they are served from,
+# /api/portal/contributions/chino - the list, a contribution's content, its
+# pictures and its actions. More specific than /api, so only that path of
+# portal-api is on this host; the rest of /api stays chino-api's.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: chino-sub-contributions
+  labels: { app: portal-api, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
+spec:
+  host: {{ .Values.routing.hosts.chino }}
+  path: /api/portal/contributions
+  to: { kind: Service, name: portal-api, weight: 100 }
+  port: { targetPort: http }
+  {{- include "z.routeTLS" (dict "root" $ "policy" "Redirect") | nindent 2 }}
+---
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
