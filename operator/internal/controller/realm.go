@@ -13,7 +13,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -83,20 +82,25 @@ const (
 // specification). An app signs in through its own redirect URI where
 // /api/config names it, and through the one every app had before it
 // otherwise; named too early, or for a realm the Job failed on, it ends the
-// sign-in on Keycloak's error page. So a realm that exists has a URI before
-// chino-api names it: the realm run of this very render has succeeded, or the
-// chino-api that runs names it already, which it did after such a run. The
-// runs are kept for a day, so the second is what holds between them.
+// sign-in on Keycloak's error page. So the realm has a URI before chino-api
+// names it: the realm run of this very render has succeeded, or the chino-api
+// that runs names it already, which it did after such a run. The runs are kept
+// for a day, so the second is what holds between them.
 //
 // While a restore is in flight chino-api names none; it is stopped then
 // anyway. A restore brings back the realm of its dump, which may lack a URI
 // added since, and removes the realm's runs: so afterwards nothing counts as
 // named already, and the URIs come back with the realm run after the restore.
 //
-// A chino-api that isn't there yet is given all of them: it is a new
-// install's, whose realm is imported with them. With external identity, and
-// for a client the admin made in the bundled realm, the URIs are those the
-// admin says are registered, and all stay.
+// A chino-api that isn't there yet names none either until the realm run has
+// succeeded: a new install's realm is imported with them, but the import skips
+// a realm that exists, as where the platform is made anew over the database of
+// one before (storage.postgres.claimName, an external database), and the realm
+// then has what it had. Meanwhile the apps sign in through the earlier URI,
+// which a realm from before has too.
+//
+// With external identity, and for a client the admin made in the bundled
+// realm, the URIs are those the admin says are registered, and all stay.
 func (r *ZaentrumReconciler) holdMobileRedirects(ctx context.Context, z *zaentrumv1alpha1.Zaentrum,
 	platform, hooks []*unstructured.Unstructured) error {
 	hook := templates.RealmJob(hooks)
@@ -122,10 +126,7 @@ func (r *ZaentrumReconciler) holdMobileRedirects(ctx context.Context, z *zaentru
 		}
 	}
 	var live appsv1.Deployment
-	if err := r.reader().Get(ctx, types.NamespacedName{Namespace: z.Namespace, Name: chinoAPI}, &live); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
+	if err := r.reader().Get(ctx, types.NamespacedName{Namespace: z.Namespace, Name: chinoAPI}, &live); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("chino-api could not be read: %w", err)
 	}
 	named := map[string]bool{}

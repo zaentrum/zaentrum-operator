@@ -107,13 +107,21 @@ func (e redirectsEnv) end(ok bool) {
 	require.NoError(e.t, e.c.Status().Update(context.Background(), &runs[0]))
 }
 
-// 3.C21: on a platform that is updated, chino-api names the phone apps'
-// redirect URIs once the realm has them: not before the realm Job ran, not
-// while it runs, not when it failed, and from the pass after it succeeded.
+// 3.C21: chino-api names the phone apps' redirect URIs once the realm has
+// them: not before the realm Job ran, not while it runs, not when it failed,
+// and from the pass after it succeeded. On a new install too: the realm import
+// skips a realm that exists, as one made anew over an old database finds it.
 func Test3C21ARedirectIsNamedOnceTheRealmHasIt(t *testing.T) {
 	e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
 	e.reconcile()
-	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "a new install: its realm is imported with them")
+	assert.Nil(t, e.named(), "a new install: its realm may be one that exists")
+	e.keycloakUp()
+	e.reconcile()
+	require.Len(t, e.runs(), 1)
+	assert.Nil(t, e.named(), "a new install: the run is in flight")
+	e.end(true)
+	e.reconcile()
+	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "a new install: the realm has them")
 
 	e.before()
 	e.reconcile()
@@ -234,6 +242,12 @@ func Test3C21WhatTheAdminSaysIsNamedAtOnce(t *testing.T) {
 func Test3C21AChinoAPIThatCannotBeReadDefersTheApply(t *testing.T) {
 	e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
 	e.reconcile()
+	e.keycloakUp()
+	e.reconcile()
+	e.end(true)
+	e.reconcile()
+	require.Equal(t, []string{ownRedirect, earlierRedirect}, e.named())
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Identity.MobileRedirectURIs = []string{forkRedirect} })
 	failRead := false
 	e.c = interceptor.NewClient(e.c, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 		if _, ok := obj.(*appsv1.Deployment); ok && failRead && key.Name == chinoAPI {
