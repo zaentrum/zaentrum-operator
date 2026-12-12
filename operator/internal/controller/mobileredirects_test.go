@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	zaentrumv1alpha1 "github.com/zaentrum/zaentrum-operator/operator/api/v1alpha1"
+	"github.com/zaentrum/zaentrum-operator/operator/internal/templates"
 )
 
 const (
@@ -151,46 +152,90 @@ func Test3C21ARedirectIsNamedOnceTheRealmHasIt(t *testing.T) {
 	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "no run left, and nothing changed")
 }
 
+// endRestore ends the restore's Job with exit as the Job controller and the
+// kubelet do: 0 restored, templates.RestoreRefusedExitCode refused, else
+// failed.
+func (e redirectsEnv) endRestore(exit int32) {
+	e.t.Helper()
+	ctx := context.Background()
+	z := e.zaentrum()
+	require.NotNil(e.t, z.Status.Backup)
+	require.NotNil(e.t, z.Status.Backup.Restore)
+	var job batchv1.Job
+	require.NoError(e.t, e.c.Get(ctx, types.NamespacedName{Namespace: z.Namespace, Name: z.Status.Backup.Restore.Job}, &job))
+	cond := batchv1.JobCondition{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}
+	if exit != 0 {
+		cond = batchv1.JobCondition{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}
+	}
+	job.Status.Conditions = []batchv1.JobCondition{cond}
+	require.NoError(e.t, e.c.Status().Update(ctx, &job))
+	require.NoError(e.t, e.c.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x", Namespace: z.Namespace,
+		Labels: map[string]string{batchv1.JobNameLabel: job.Name}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: templates.RestoreContainer,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: exit}}}}}}))
+}
+
 // 3.C21: a restore brings back the realm of its dump, which may lack a URI
-// added since. While it is in flight chino-api names none, so afterwards none
-// counts as named already: they come back with the realm run after it.
+// added since, and one that failed may have restored it in part. While it is
+// in flight chino-api names none, so afterwards none counts as named already:
+// they come back with the realm run after it. A refusal changed nothing, and
+// they come back at once.
 func Test3C21AfterARestoreARedirectWaitsForTheRealmRun(t *testing.T) {
-	e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
-	e.reconcile()
-	e.keycloakUp()
-	e.reconcile()
-	e.end(true)
-	e.reconcile()
-	require.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the realm has them")
+	for name, c := range map[string]struct {
+		exit   int32
+		result zaentrumv1alpha1.RestoreResult
+	}{
+		"restored": {0, zaentrumv1alpha1.RestoreSucceeded},
+		"failed":   {1, zaentrumv1alpha1.RestoreFailed},
+		"refused":  {templates.RestoreRefusedExitCode, zaentrumv1alpha1.RestoreRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
+			e.reconcile()
+			e.keycloakUp()
+			e.reconcile()
+			e.end(true)
+			e.reconcile()
+			require.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the realm has them")
 
-	e.listOnClaim(aDump)
-	e.change(func(z *zaentrumv1alpha1.Zaentrum) {
-		z.Annotations = map[string]string{zaentrumv1alpha1.RestoreRequestAnnotation: aDump}
-	})
-	e.clock = e.clock.Add(time.Minute)
-	e.reconcile()
-	require.Equal(t, "Restoring", e.zaentrum().Status.Phase)
-	assert.Nil(t, e.named(), "while the restore is in flight")
+			e.listOnClaim(aDump)
+			e.change(func(z *zaentrumv1alpha1.Zaentrum) {
+				z.Annotations = map[string]string{zaentrumv1alpha1.RestoreRequestAnnotation: aDump}
+			})
+			e.clock = e.clock.Add(time.Minute)
+			e.reconcile()
+			require.Equal(t, "Restoring", e.zaentrum().Status.Phase)
+			assert.Nil(t, e.named(), "while the restore is in flight")
 
-	e.endRestoreJob()
-	e.clock = e.clock.Add(time.Minute)
-	e.reconcile()
-	require.Equal(t, zaentrumv1alpha1.RestoreSucceeded, e.zaentrum().Status.Backup.Restore.Result)
-	assert.Empty(t, e.runs(), "the realm runs again over the restored realm")
-	assert.Nil(t, e.named(), "the pass that reads the end")
+			e.endRestore(c.exit)
+			e.clock = e.clock.Add(time.Minute)
+			e.reconcile()
+			require.Equal(t, c.result, e.zaentrum().Status.Backup.Restore.Result)
+			assert.Nil(t, e.named(), "the pass that reads the end")
+			if c.result == zaentrumv1alpha1.RestoreRefused {
+				require.Len(t, e.runs(), 1, "refused: the realm's run stays")
+				e.clock = e.clock.Add(time.Minute)
+				e.reconcile()
+				assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "refused: nothing was changed")
+				return
+			}
+			assert.Empty(t, e.runs(), "the realm runs again over the restored realm")
 
-	e.clock = e.clock.Add(time.Minute)
-	e.reconcile()
-	assert.Equal(t, int32(1), *e.api().Spec.Replicas, "chino-api runs again")
-	assert.Nil(t, e.named(), "restored: the realm has not run")
-
-	e.keycloakUp()
-	e.reconcile()
-	require.Len(t, e.runs(), 1)
-	assert.Nil(t, e.named(), "the run is in flight")
-	e.end(true)
-	e.reconcile()
-	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the restored realm has them again")
+			e.clock = e.clock.Add(time.Minute)
+			e.reconcile()
+			assert.Equal(t, int32(1), *e.api().Spec.Replicas, "chino-api runs again")
+			assert.Nil(t, e.named(), "the realm has not run since")
+			if len(e.runs()) == 0 {
+				e.keycloakUp()
+				e.reconcile()
+			}
+			require.Len(t, e.runs(), 1)
+			assert.Nil(t, e.named(), "the run is in flight")
+			e.end(true)
+			e.reconcile()
+			assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the realm has them again")
+		})
+	}
 }
 
 // 3.C21: a fork's redirect URI added later waits for its run, and those

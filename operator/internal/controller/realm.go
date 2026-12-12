@@ -89,8 +89,9 @@ const (
 //
 // While a restore is in flight chino-api names none; it is stopped then
 // anyway. A restore brings back the realm of its dump, which may lack a URI
-// added since, and removes the realm's runs: so afterwards nothing counts as
-// named already, and the URIs come back with the realm run after the restore.
+// added since, or a realm restored in part where it failed; either way it
+// removes the realm's runs: so afterwards nothing counts as named already, and
+// the URIs come back with the realm run after the restore.
 //
 // A chino-api that isn't there yet names none either until the realm run has
 // succeeded: a new install's realm is imported with them, but the import skips

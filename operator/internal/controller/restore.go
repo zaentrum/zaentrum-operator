@@ -40,8 +40,8 @@ import (
 //	           Job of its own: it makes sure the dump is whole, waits for every
 //	           session to leave, and recreates each database
 //	Succeeded, Failed or Refused, read from the Job; the next render starts the
-//	           clients again, and the realm Job runs again over the restored
-//	           realm
+//	           clients again, and but for a refusal, which changed nothing,
+//	           the realm Job runs again over the restored realm
 //
 // It is the operator's to orchestrate: a render applied every thirty seconds
 // would start any client stopped by hand again. One restore at a time and none
@@ -189,10 +189,12 @@ func (r *ZaentrumReconciler) stepRestore(ctx context.Context, z *zaentrumv1alpha
 		rs.Result, rs.FinishedAt, rs.Message = result, &now, msg
 		setRestore(z, rs)
 		log.FromContext(ctx).Info("restore: ended", "dump", dump, "result", string(result), "job", rs.Job)
-		if result == zaentrumv1alpha1.RestoreSucceeded {
+		if result == zaentrumv1alpha1.RestoreSucceeded || result == zaentrumv1alpha1.RestoreFailed {
 			// The restored realm holds what was imported or set when the dump
-			// was made; the realm Job brings it in step again, and chino-api
-			// names the phone apps' redirect URIs once it has (realm.go).
+			// was made, and one that failed may have been restored in part;
+			// the realm Job brings it in step again, and chino-api names the
+			// phone apps' redirect URIs once it has (realm.go). A refusal
+			// changed nothing.
 			runs, err := r.realmRuns(ctx, z)
 			for i := range runs {
 				if err == nil {
