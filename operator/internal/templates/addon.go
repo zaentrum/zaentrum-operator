@@ -18,12 +18,17 @@ import (
 // own helpers and the same CR-derived values the platform renders with, so an
 // addon sees exactly the issuer, brokers, topic prefix and claim the platform
 // services are configured with — never a second derivation that can drift.
+// publicURL is the origin people reach the platform at, rendered with the
+// helper portal-api's PORTAL_PUBLIC_URL is, so an addon that checks a pass's
+// issuer (its origin and /api/portal) derives it from that and guesses nothing
+// from the OIDC issuer's scheme.
 // The VPN is the addons' alone, no platform service is configured with it:
 // vpn.proxy is spec.vpn.proxy as the CR has it ("" without a VPN), handed to
 // this render only (AddonPlatformValues).
 const addonPlatformTemplate = `namespace: {{ .Release.Namespace | toJson }}
 hostname: {{ .Values.global.hostname | toJson }}
 issuer: {{ include "z.issuer" . | toJson }}
+publicURL: {{ include "z.publicURL" . | toJson }}
 issuerHostAliasIP: {{ .Values.network.issuerHostAliasIP | toJson }}
 imagePullSecrets: {{ .Values.global.imagePullSecrets | toJson }}
 partOf: {{ printf "%s-addons" (include "z.partOf" .) | toJson }}

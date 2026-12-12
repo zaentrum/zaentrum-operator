@@ -41,6 +41,7 @@ func TestAddonPlatformValuesSelfHost(t *testing.T) {
 		"namespace":         "zaentrum",
 		"hostname":          "zaentrum.localhost",
 		"issuer":            "http://zaentrum.localhost/auth/realms/zaentrum",
+		"publicURL":         "http://zaentrum.localhost",
 		"issuerHostAliasIP": "",
 		"imagePullSecrets":  []interface{}{},
 		"partOf":            "zaentrum-addons",

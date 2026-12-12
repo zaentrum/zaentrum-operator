@@ -158,6 +158,44 @@ func TestRC19C5PortalAPIIsAlwaysGivenThePublicAddress(t *testing.T) {
 	}
 }
 
+// #38: an addon is told the platform's public address as zaentrum.publicURL,
+// exactly portal-api's PORTAL_PUBLIC_URL, which a pass's issuer starts with:
+// in each setup portal-api is given it in, and with an issuer of the
+// platform's own whose scheme differs from the platform's.
+func TestAnAddonIsToldThePublicAddressPortalAPIIs(t *testing.T) {
+	withHost := func(z *zaentrumv1alpha1.Zaentrum) *zaentrumv1alpha1.Zaentrum {
+		z.Spec.Hostname = "media.example.org"
+		return z
+	}
+	ext := withHost(base("zaentrum"))
+	ext.Spec.Identity.Mode = zaentrumv1alpha1.IdentityExternal
+	ext.Spec.Identity.Issuer = "https://sso.example.org/realms/x"
+	own := withHost(base("zaentrum"))
+	own.Spec.Identity.Issuer = "https://media.example.org/auth/realms/zaentrum"
+	proxy := withHost(base("zaentrum"))
+	proxy.Spec.Identity.IssuerScheme = "https"
+	tls := withHost(base("zaentrum"))
+	tls.Spec.TLS = &zaentrumv1alpha1.TLSSpec{}
+	mail := withHost(mailCR(zaentrumv1alpha1.MailSpec{Host: "smtp.example.org", From: "noreply@example.org"}))
+	for name, c := range map[string]struct {
+		z    *zaentrumv1alpha1.Zaentrum
+		want string
+	}{
+		"no mail":                   {withHost(base("zaentrum")), "http://media.example.org"},
+		"mail":                      {mail, "http://media.example.org"},
+		"outside identity provider": {ext, "http://media.example.org"},
+		"an issuer of its own":      {own, "http://media.example.org"},
+		"https proxy":               {proxy, "https://media.example.org"},
+		"spec.tls":                  {tls, "https://media.example.org"},
+		"routes":                    {withHost(demoCR("zaentrum-demo")), "https://media.example.org"},
+	} {
+		vals, err := AddonPlatformValues(c.z)
+		require.NoError(t, err, name)
+		assert.Equal(t, c.want, vals["publicURL"], name)
+		assert.Equal(t, publicURLOf(t, renderCR(t, c.z)), vals["publicURL"], "%s: as portal-api is given it", name)
+	}
+}
+
 // 19.C5: a restore clears the pass keys of portal-api's restored database, so
 // that no key of the dump's day is served again, whatever the database is
 // called; it names it by PGDATABASE alone. The restore Job is told which

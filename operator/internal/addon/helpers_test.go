@@ -39,6 +39,7 @@ func platformValues() map[string]interface{} {
 		"namespace":         testNamespace,
 		"hostname":          "zaentrum.beta.example.org",
 		"issuer":            "https://sso.example.org/realms/x",
+		"publicURL":         "https://zaentrum.beta.example.org",
 		"issuerHostAliasIP": "",
 		"imagePullSecrets":  []interface{}{"registry-pull"},
 		"partOf":            "zaentrum-beta-addons",
