@@ -18,12 +18,19 @@ identity:
   issuerScheme: http       # http | https  (the demo terminates TLS at the edge → https)
   clientId: chino-web
   # The public clients the TV apps (the device grant with PKCE) and the phone
-  # and tablet apps (the authorization code with PKCE, returning to
-  # cloud.nalet.chino:/oauth/callback) sign in through; chino-api advertises
-  # them in /api/config. Empty: the bundled realm's chino-tv and chino-mobile,
-  # or with an external provider chino-api's default, "chino".
+  # and tablet apps (the authorization code with PKCE, returning to a redirect
+  # URI of the app's) sign in through; chino-api advertises them in /api/config.
+  # Empty: the bundled realm's chino-tv and chino-mobile, or with an external
+  # provider chino-api's default, "chino".
   tvClientId: ""
   mobileClientId: ""
+  # Redirect URIs of phone and tablet apps, each an app's id and
+  # ":/oauth/callback", which chino-api names in /api/config. With the bundled
+  # realm's chino-mobile: a fork's, registered beside the published app's
+  # io.github.zaentrum.chino:/oauth/callback and
+  # cloud.nalet.chino:/oauth/callback, which are always there. With an external
+  # provider or another mobileClientId: those registered there, and only those.
+  mobileRedirectUris: []
   # The audience every service takes a token for. With an external provider:
   # what its realm's clients make their tokens for. The bundled realm makes
   # its own for chino, and the chart refuses another value there.

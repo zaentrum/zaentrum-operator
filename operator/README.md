@@ -1170,7 +1170,7 @@ the flows their apps use, each a public client with PKCE (S256):
 |---|---|---|---|---|
 | `chino-web` | the web app | code, device | `<origin>/auth/callback` | `<origin>` |
 | `zaentrum-web` | the portal and the catalog consoles | code | `<origin>/portal/`, `/katalog/`, `/katalog-manage/` + `auth/callback` | `<origin>` + those bases |
-| `chino-mobile` | the phone and tablet apps | code | `cloud.nalet.chino:/oauth/callback` | its redirect |
+| `chino-mobile` | the phone and tablet apps | code | `io.github.zaentrum.chino:/oauth/callback`, `cloud.nalet.chino:/oauth/callback` and those of `identity.mobileRedirectUris` | its redirects |
 | `chino-tv` | the Android TV and Tizen apps | device | none | |
 | `zae` | the command line | code, device | `http://127.0.0.1/*`, `http://localhost/*` | its redirects |
 
@@ -1182,13 +1182,24 @@ bundled install names `chino-tv` and `chino-mobile` there
 provider they are named only when those fields are set: give your provider a
 public client with the device grant and PKCE for the TV apps, and one with the
 authorization code, PKCE and the redirect `cloud.nalet.chino:/oauth/callback`
-— exactly that string; a wildcard does not cover it — for the phone apps, both
-with `offline_access` and an audience mapper for `identity.audience`; or one
+— exactly that string; a wildcard does not cover it — for the phone apps, with
+the published app's own, `io.github.zaentrum.chino:/oauth/callback`, beside it;
+both with `offline_access` and an audience mapper for `identity.audience`; or one
 `chino` client that does all of it. The CLI's client, `zae`, needs that
 audience mapper too where it is there — portal-api forwards an admin's
 requests to chino-api with the admin's bearer — and, where your clients map
 a person's rights (`libraries`, `max_rating`, `downloads`, `max_height`,
 `max_streams`), those mappers with it.
+
+A phone app signs in through its own redirect URI, its app id and
+`:/oauth/callback`, where `/api/config` names it (`oidcRedirectUris.mobile`), and
+through `cloud.nalet.chino:/oauth/callback` where it doesn't. With the bundled
+realm the two of the table are registered and named, and
+`spec.identity.mobileRedirectUris` adds a fork's. A realm that exists has a new
+one first: chino-api names it once the realm Job that writes it has succeeded.
+With an external provider, or a client of your own in `mobileClientId`, only what
+`mobileRedirectUris` lists is named: register a URI with the client, then list it
+there.
 
 `<origin>` is the public URL, plain `http` beside it where OpenShift Routes
 serve the host (they allow it), and for `chino-web` also `https://<hosts.chino>`

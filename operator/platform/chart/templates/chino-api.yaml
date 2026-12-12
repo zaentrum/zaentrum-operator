@@ -58,8 +58,8 @@ spec:
         #   tv      the device grant with PKCE (S256): the Android TV and Tizen
         #           apps (z.tvClientId).
         #   mobile  the authorization code with PKCE in the system browser,
-        #           returning to cloud.nalet.chino:/oauth/callback exactly: the
-        #           phone and tablet apps (z.mobileClientId).
+        #           returning to a redirect URI of the app's: the phone and
+        #           tablet apps (z.mobileClientId).
         # The bundled realm has no "chino": a bundled install names its realm's
         # chino-tv and chino-mobile, which the realm import and the realm Job
         # keep so. With an external provider, tv and mobile are named only when
@@ -73,6 +73,14 @@ spec:
 {{- with include "z.mobileClientId" . }}
         - name: OIDC_CLIENT_ID_MOBILE
           value: {{ . }}
+{{- end }}
+{{- with include "z.mobileRedirectsAdvertised" . | fromJsonArray }}
+        # The redirect URIs registered for that client, separated by commas: a
+        # phone app signs in through its own where it is among them, and else
+        # through cloud.nalet.chino:/oauth/callback. The operator holds one back
+        # until the bundled realm has it (internal/controller/realm.go).
+        - name: OIDC_REDIRECT_URIS_MOBILE
+          value: {{ join "," . | quote }}
 {{- end }}
         # The portal shell's client: its own zaentrum-web on the bundled realm;
         # on a shared realm it rides the per-instance client (same one as web —

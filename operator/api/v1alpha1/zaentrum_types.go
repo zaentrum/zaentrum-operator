@@ -67,12 +67,25 @@ type IdentitySpec struct {
 
 	// MobileClientID is the public client the phone and tablet apps sign in
 	// through: the authorization code with PKCE (S256) in the system browser,
-	// returning to cloud.nalet.chino:/oauth/callback exactly; chino-api
-	// advertises it in /api/config. Empty: the bundled realm's chino-mobile
-	// with bundled identity, and with an external one chino-api's own default,
-	// "chino".
+	// returning to the app's own redirect URI (mobileRedirectUris) or to
+	// cloud.nalet.chino:/oauth/callback; chino-api advertises it in
+	// /api/config. Empty: the bundled realm's chino-mobile with bundled
+	// identity, and with an external one chino-api's own default, "chino".
 	// +optional
 	MobileClientID string `json:"mobileClientId,omitempty"`
+
+	// MobileRedirectURIs are redirect URIs of phone and tablet apps, each an
+	// app's id and ":/oauth/callback", which chino-api names in /api/config: an
+	// app signs in through its own where it is named, and else through
+	// cloud.nalet.chino:/oauth/callback. With bundled identity they are a
+	// fork's, which the operator registers beside the published app's own two.
+	// With an external provider, or a client of your own in mobileClientId,
+	// they are what is registered there: register one first, then name it.
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=255
+	// +kubebuilder:validation:items:Pattern=`^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:/oauth/callback$`
+	// +optional
+	MobileRedirectURIs []string `json:"mobileRedirectUris,omitempty"`
 
 	// Audience is the expected token audience services validate against.
 	// +kubebuilder:default=chino

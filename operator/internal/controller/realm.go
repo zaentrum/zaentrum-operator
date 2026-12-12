@@ -13,6 +13,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -64,7 +65,135 @@ const (
 	realmRetryAfter = 10 * time.Minute
 
 	keycloakDeployment = "keycloak"
+
+	// chino-api names the redirect URIs registered for the phone apps' client
+	// in /api/config from mobileRedirectsEnv, and the client from
+	// mobileClientEnv.
+	chinoAPI           = "chino-api"
+	mobileClientEnv    = "OIDC_CLIENT_ID_MOBILE"
+	mobileRedirectsEnv = "OIDC_REDIRECT_URIS_MOBILE"
+	// realmMobileClient is the bundled realm's client of the phone apps: the
+	// realm Job writes the redirect URIs of this one, and of no client an
+	// admin made.
+	realmMobileClient = "chino-mobile"
 )
+
+// holdMobileRedirects takes out of the rendered chino-api the redirect URIs of
+// the phone apps that the bundled realm may not have yet (3.C21 of the
+// specification). An app signs in through its own redirect URI where
+// /api/config names it, and through the one every app had before it
+// otherwise; named too early, or for a realm the Job failed on, it ends the
+// sign-in on Keycloak's error page. So a realm that exists has a URI before
+// chino-api names it: the realm run of this very render has succeeded, or the
+// chino-api that runs names it already, which it did after such a run. The
+// runs are kept for a day, so the second is what holds between them.
+//
+// A chino-api that isn't there yet is given all of them: it is a new
+// install's, whose realm is imported with them. With external identity, and
+// for a client the admin made in the bundled realm, the URIs are those the
+// admin says are registered, and all stay.
+func (r *ZaentrumReconciler) holdMobileRedirects(ctx context.Context, z *zaentrumv1alpha1.Zaentrum,
+	platform, hooks []*unstructured.Unstructured) error {
+	hook := templates.RealmJob(hooks)
+	api := renderedObject(platform, "Deployment", chinoAPI)
+	if hook == nil || api == nil || renderedEnv(api, mobileClientEnv) != realmMobileClient {
+		return nil
+	}
+	wanted := splitList(renderedEnv(api, mobileRedirectsEnv))
+	if len(wanted) == 0 {
+		return nil
+	}
+	runs, err := r.realmRuns(ctx, z)
+	if err != nil {
+		return fmt.Errorf("the realm's runs could not be listed: %w", err)
+	}
+	if len(runs) > 0 && runs[0].Annotations[annotationRealmFingerprint] == realmFingerprint(hook) {
+		if done, failed := jobFinished(&runs[0]); done && failed == nil {
+			return nil
+		}
+	}
+	var live appsv1.Deployment
+	if err := r.reader().Get(ctx, types.NamespacedName{Namespace: z.Namespace, Name: chinoAPI}, &live); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("chino-api could not be read: %w", err)
+	}
+	named := map[string]bool{}
+	for _, c := range live.Spec.Template.Spec.Containers {
+		for _, e := range c.Env {
+			if e.Name == mobileRedirectsEnv {
+				for _, uri := range splitList(e.Value) {
+					named[uri] = true
+				}
+			}
+		}
+	}
+	var keep []string
+	for _, uri := range wanted {
+		if named[uri] {
+			keep = append(keep, uri)
+		}
+	}
+	if len(keep) < len(wanted) {
+		setRenderedEnv(api, mobileRedirectsEnv, strings.Join(keep, ","))
+		log.FromContext(ctx).Info("realm: chino-api names the phone apps' new redirect URIs once the realm has them",
+			"waiting", len(wanted)-len(keep))
+	}
+	return nil
+}
+
+// splitList is a comma-separated list's entries.
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// renderedEnv is the value of the named variable in a rendered workload's
+// containers, "" where none has it.
+func renderedEnv(obj *unstructured.Unstructured, name string) string {
+	containers, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	for _, c := range containers {
+		container, _ := c.(map[string]interface{})
+		env, _ := container["env"].([]interface{})
+		for _, e := range env {
+			if entry, _ := e.(map[string]interface{}); entry["name"] == name {
+				value, _ := entry["value"].(string)
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+// setRenderedEnv sets the named variable wherever a rendered workload's
+// containers have it, and takes it out for "".
+func setRenderedEnv(obj *unstructured.Unstructured, name, value string) {
+	containers, _, _ := unstructured.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+	for _, c := range containers {
+		container, _ := c.(map[string]interface{})
+		env, _ := container["env"].([]interface{})
+		var out []interface{}
+		for _, e := range env {
+			if entry, _ := e.(map[string]interface{}); entry["name"] == name {
+				if value == "" {
+					continue
+				}
+				entry["value"] = value
+			}
+			out = append(out, e)
+		}
+		if env != nil {
+			container["env"] = out
+		}
+	}
+	_ = unstructured.SetNestedSlice(obj.Object, containers, "spec", "template", "spec", "containers")
+}
 
 // configureRealm takes this pass's step of keeping the bundled realm in step
 // and writes the RealmConfigured condition. platform and hooks are the pass's

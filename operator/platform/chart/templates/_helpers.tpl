@@ -130,7 +130,7 @@ realm; the realm Job (realm.yaml) writes them into one that exists.
                 whatever its base, and the verification signs in the same
                 way), on the main host and on the chino host of subdomains
                 routing; signed out, to the bare origin
-  chino-mobile  the published phone and tablet apps' custom scheme
+  chino-mobile  the phone and tablet apps' own redirect URIs (z.mobileRedirects)
   chino-tv      the device grant: no redirect at all
   zae           the command line's loopback redirects
 "+" as a post-logout value means the client's redirect URIs — what Keycloak
@@ -155,7 +155,7 @@ gives a client that names none, and so what an import leaves.
 {{- dict
     "zaentrum-web" (dict "redirectUris" $portalBack "webOrigins" $main "attributes" (dict "post.logout.redirect.uris" (join "##" $portalOut)))
     "chino-web" (dict "redirectUris" $chinoBack "webOrigins" $web "attributes" (dict "post.logout.redirect.uris" (join "##" $web)))
-    "chino-mobile" (dict "redirectUris" (list "cloud.nalet.chino:/oauth/callback") "webOrigins" (list) "attributes" (dict "post.logout.redirect.uris" "+"))
+    "chino-mobile" (dict "redirectUris" (include "z.mobileRedirects" . | fromJsonArray) "webOrigins" (list) "attributes" (dict "post.logout.redirect.uris" "+"))
     "chino-tv" (dict "redirectUris" (list) "webOrigins" (list) "attributes" (dict "post.logout.redirect.uris" "+"))
     "zae" (dict "redirectUris" (list "http://127.0.0.1/*" "http://localhost/*") "webOrigins" (list) "attributes" (dict "post.logout.redirect.uris" "+"))
   | toJson -}}
@@ -331,6 +331,50 @@ set: chino-api's default applies.
 {{- end -}}
 {{- define "z.mobileClientId" -}}
 {{- .Values.identity.mobileClientId | default (ternary "chino-mobile" "" (eq .Values.identity.mode "bundled")) -}}
+{{- end -}}
+
+{{/*
+z.mobileRedirectsNamed — the redirect URIs of identity.mobileRedirectUris, as a
+JSON list, each once and in its order. Each is an app's id and
+":/oauth/callback": the realm Job reads its lists by spaces and bars, and a
+wildcard or a web address would send a sign-in's code elsewhere, so anything
+else is refused, as the CRD refuses it.
+*/}}
+{{- define "z.mobileRedirectsNamed" -}}
+{{- $named := list -}}
+{{- range .Values.identity.mobileRedirectUris -}}
+{{- if not (regexMatch "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:/oauth/callback$" (toString .)) -}}
+{{- fail (printf "identity.mobileRedirectUris: %q is not an app's id and :/oauth/callback, such as org.example.app:/oauth/callback" (toString .)) -}}
+{{- end -}}
+{{- $named = append $named (toString .) -}}
+{{- end -}}
+{{- $named | uniq | toJson -}}
+{{- end -}}
+
+{{/*
+z.mobileRedirects — the redirect URIs of the bundled realm's chino-mobile, as a
+JSON list: the published app's own, the one every build had before it (3.C21 of
+the specification), and those of identity.mobileRedirectUris.
+*/}}
+{{- define "z.mobileRedirects" -}}
+{{- concat (list "io.github.zaentrum.chino:/oauth/callback" "cloud.nalet.chino:/oauth/callback") (include "z.mobileRedirectsNamed" . | fromJsonArray) | uniq | toJson -}}
+{{- end -}}
+
+{{/*
+z.mobileRedirectsAdvertised — what chino-api names in /api/config, as a JSON
+list: the redirect URIs registered for the client it names for the phone apps.
+For the bundled realm's chino-mobile those the platform registers. For a client
+of the admin's, in the bundled realm or at an external provider, only those
+identity.mobileRedirectUris names: what else is registered there the chart
+can't know, and naming one that isn't ends a sign-in on the provider's error
+page.
+*/}}
+{{- define "z.mobileRedirectsAdvertised" -}}
+{{- if and (eq .Values.identity.mode "bundled") (eq (include "z.mobileClientId" .) "chino-mobile") -}}
+{{- include "z.mobileRedirects" . -}}
+{{- else -}}
+{{- include "z.mobileRedirectsNamed" . -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

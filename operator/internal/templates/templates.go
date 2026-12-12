@@ -369,6 +369,10 @@ func (v Values) chartValues() map[string]interface{} {
 	for _, l := range spec.Pipeline.PreferredLanguages {
 		languages = append(languages, l)
 	}
+	mobileRedirects := make([]interface{}, 0, len(spec.Identity.MobileRedirectURIs))
+	for _, u := range spec.Identity.MobileRedirectURIs {
+		mobileRedirects = append(mobileRedirects, u)
+	}
 	return map[string]interface{}{
 		"global": map[string]interface{}{
 			"version":          v.Version,
@@ -383,6 +387,7 @@ func (v Values) chartValues() map[string]interface{} {
 			"clientId":           orDefault(spec.Identity.ClientID, "chino-web"),
 			"tvClientId":         spec.Identity.TVClientID,
 			"mobileClientId":     spec.Identity.MobileClientID,
+			"mobileRedirectUris": mobileRedirects,
 			"audience":           orDefault(spec.Identity.Audience, "chino"),
 			"loginTheme":         spec.Identity.LoginTheme,
 			"exposeAdminConsole": spec.Identity.ExposeAdminConsole,

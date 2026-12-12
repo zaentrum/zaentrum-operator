@@ -134,9 +134,9 @@ func TestRealmClientsAllowOnlyThePlatformsOwnRedirects(t *testing.T) {
 			assert.Equal(t, suffixed(p.main, "/portal/", "/katalog/", "/katalog-manage/"), portal.postLogout())
 
 			mobile := clients["chino-mobile"]
-			assert.Equal(t, []string{"cloud.nalet.chino:/oauth/callback"}, mobile.RedirectURIs, "the published apps' scheme")
+			assert.Equal(t, []string{"io.github.zaentrum.chino:/oauth/callback", "cloud.nalet.chino:/oauth/callback"}, mobile.RedirectURIs, "the published app's own, and the one before it")
 			assert.Empty(t, mobile.WebOrigins)
-			assert.Equal(t, "+", mobile.Attributes["post.logout.redirect.uris"], "the redirect above, nothing else")
+			assert.Equal(t, "+", mobile.Attributes["post.logout.redirect.uris"], "the redirects above, nothing else")
 
 			assert.Empty(t, clients["chino-tv"].RedirectURIs, "the device grant redirects nowhere")
 			assert.Empty(t, clients["chino-tv"].WebOrigins)
@@ -444,7 +444,7 @@ func TestRealmJobSetsWhatTheImportSets(t *testing.T) {
 // The clients the phone and TV apps sign in through, as a new realm gets them
 // and as the realm Job keeps an existing one: the TV apps' the device grant
 // with PKCE and no redirect at all; the phone apps' the authorization code with
-// PKCE, returning to the apps' one redirect exactly — no wildcard, and no
+// PKCE, returning to the apps' own redirects exactly — no wildcard, and no
 // device grant they never use. Both public, neither with a password grant.
 func TestRealmPhoneAndTVClientsSignInAsTheirAppsDo(t *testing.T) {
 	for name, p := range redirectProfiles() {
@@ -468,7 +468,7 @@ func TestRealmPhoneAndTVClientsSignInAsTheirAppsDo(t *testing.T) {
 			"pkce.code.challenge.method": "S256",
 		}, mobile, name)
 		assert.Equal(t, mobile, settings["chino-mobile"], name)
-		assert.Equal(t, []string{"cloud.nalet.chino:/oauth/callback"}, clients["chino-mobile"].RedirectURIs, name)
+		assert.Equal(t, []string{"io.github.zaentrum.chino:/oauth/callback", "cloud.nalet.chino:/oauth/callback"}, clients["chino-mobile"].RedirectURIs, name)
 		assert.Empty(t, clients["chino-mobile"].WebOrigins, name)
 
 		for _, id := range []string{"chino-tv", "chino-mobile"} {

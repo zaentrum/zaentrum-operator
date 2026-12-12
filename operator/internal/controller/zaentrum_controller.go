@@ -312,6 +312,14 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// hooks are pinned in the same pass, so a run uses the images of its time.
 	r.pinDigests(ctx, &z, append(objs[:len(objs):len(objs)], tests...))
 
+	// chino-api names no redirect URI of the phone apps that the bundled realm
+	// may not have yet (realm.go): the app would end on the sign-in's error
+	// page with it, where it signs in well without.
+	if err := r.holdMobileRedirects(ctx, &z, objs, tests); err != nil {
+		logger.Info("apply deferred", "reason", err.Error())
+		return ctrl.Result{RequeueAfter: verifyRequeueAfter}, nil
+	}
+
 	// The platform's Secrets, unless someone else provides them, before
 	// anything that reads them is applied: made once, never rotated
 	// (secrets.go). The chart renders none of them for the operator.

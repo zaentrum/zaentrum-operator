@@ -649,7 +649,7 @@
     {
       "clientId": "chino-mobile",
       "name": "Chino Mobile",
-      "description": "Phone / tablet client for the chino product. Authorization Code + PKCE (S256) via the system browser, returning to cloud.nalet.chino:/oauth/callback; no device grant. Public client. Tokens carry aud=chino.",
+      "description": "Phone / tablet client for the chino product. Authorization Code + PKCE (S256) via the system browser, returning to the app's own redirect URI; no device grant. Public client. Tokens carry aud=chino.",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": true,
