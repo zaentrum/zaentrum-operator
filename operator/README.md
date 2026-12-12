@@ -1194,12 +1194,21 @@ a person's rights (`libraries`, `max_rating`, `downloads`, `max_height`,
 A phone app signs in through its own redirect URI, its app id and
 `:/oauth/callback`, where `/api/config` names it (`oidcRedirectUris.mobile`), and
 through `cloud.nalet.chino:/oauth/callback` where it doesn't. With the bundled
-realm the two of the table are registered and named, and
-`spec.identity.mobileRedirectUris` adds a fork's. A realm that exists has a new
-one first: chino-api names it once the realm Job that writes it has succeeded.
-With an external provider, or a client of your own in `mobileClientId`, only what
-`mobileRedirectUris` lists is named: register a URI with the client, then list it
-there.
+realm the two of the table are registered, and `spec.identity.mobileRedirectUris`
+adds a fork's; chino-api names one once the realm has it, that is once the realm
+Job of the render that registers it has succeeded. So it is on a new install
+too, as the import skips a realm that exists, and after a restore, which brings
+back the realm of its dump. Until then the apps sign in through
+`cloud.nalet.chino:/oauth/callback`.
+
+With an external provider, or a client of your own in `mobileClientId`, chino-api
+names only what `mobileRedirectUris` lists, and at once: register a URI with the
+client first, then list it there. The published app's own is no exception:
+register `io.github.zaentrum.chino:/oauth/callback` and list it, or the app goes
+on signing in through `cloud.nalet.chino:/oauth/callback`. To take a URI away,
+take it off the list first, and off the client once chino-api runs without it.
+The list takes at most 8, each an app's id and `:/oauth/callback`, of at most 255
+characters.
 
 `<origin>` is the public URL, plain `http` beside it where OpenShift Routes
 serve the host (they allow it), and for `chino-web` also `https://<hosts.chino>`
