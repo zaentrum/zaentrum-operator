@@ -265,3 +265,38 @@ func Test3C21AChinoAPIThatCannotBeReadDefersTheApply(t *testing.T) {
 	failRead = false
 	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named())
 }
+
+// 3.C21: a pass that can't list the realm's runs applies nothing and comes
+// back: it neither names a redirect the realm may lack nor takes one away.
+func Test3C21ThatTheRealmsRunsCannotBeListedDefersTheApply(t *testing.T) {
+	e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
+	e.reconcile()
+	e.keycloakUp()
+	e.reconcile()
+	e.end(true)
+	e.reconcile()
+	require.Equal(t, []string{ownRedirect, earlierRedirect}, e.named())
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Identity.MobileRedirectURIs = []string{forkRedirect} })
+
+	failList := true
+	e.refuse(func(verb string, obj any, opts *client.ListOptions) error {
+		if _, jobs := obj.(*batchv1.JobList); failList && verb == "list" && jobs && opts.LabelSelector != nil &&
+			strings.Contains(opts.LabelSelector.String(), labelRealm) {
+			return apierrors.NewServiceUnavailable("the API server is busy")
+		}
+		return nil
+	})
+	before := e.zaentrum().ResourceVersion
+	res, err := e.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: e.key})
+	require.NoError(t, err)
+	assert.Positive(t, res.RequeueAfter)
+	assert.Equal(t, before, e.zaentrum().ResourceVersion, "the pass wrote nothing")
+	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "nothing named on a guess, nothing taken away")
+
+	failList = false
+	e.reconcile()
+	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "listed again: the fork's waits for its run")
+	e.end(true)
+	e.reconcile()
+	assert.Equal(t, []string{ownRedirect, earlierRedirect, forkRedirect}, e.named())
+}
