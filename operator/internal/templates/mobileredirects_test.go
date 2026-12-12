@@ -2,6 +2,7 @@ package templates
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -119,4 +120,58 @@ func Test3C21OnlyAnAppsOwnRedirectIsTaken(t *testing.T) {
 		assert.False(t, pattern.MatchString(uri), "the resource refuses %q", uri)
 		assert.Error(t, renders(uri), "the chart refuses %q", uri)
 	}
+}
+
+// 3.C21: a helm install is held to the resource's limits too: at most 8
+// redirect URIs, each at most 255 characters, and a refusal that says which
+// limit it is.
+func Test3C21TheChartHoldsTheResourcesLimits(t *testing.T) {
+	raw, err := os.ReadFile("../../config/crd/zaentrum.io_zaentrums.yaml")
+	require.NoError(t, err)
+	b, err := yaml.YAMLToJSON(raw)
+	require.NoError(t, err)
+	var crd map[string]any
+	require.NoError(t, json.Unmarshal(b, &crd))
+	versions, _, _ := unstructured.NestedSlice(crd, "spec", "versions")
+	require.Len(t, versions, 1)
+	field, ok, _ := unstructured.NestedMap(versions[0].(map[string]any), "schema", "openAPIV3Schema", "properties",
+		"spec", "properties", "identity", "properties", "mobileRedirectUris")
+	require.True(t, ok)
+	require.EqualValues(t, 8, field["maxItems"])
+	require.EqualValues(t, 255, field["items"].(map[string]any)["maxLength"])
+
+	renders := func(uris ...string) error {
+		list := make([]interface{}, 0, len(uris))
+		for _, u := range uris {
+			list = append(list, u)
+		}
+		_, err := render(map[string]interface{}{"identity": map[string]interface{}{"mobileRedirectUris": list}}, "zaentrum", false, nil)
+		return err
+	}
+	apps := func(n int) []string {
+		var out []string
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf("org.example.app%d:/oauth/callback", i))
+		}
+		return out
+	}
+	assert.NoError(t, renders(apps(8)...), "8")
+	err = renders(apps(9)...)
+	require.Error(t, err, "9")
+	assert.Contains(t, err.Error(), "at most 8 redirect URIs, and 9 are given")
+	err = renders(append(apps(8), apps(1)...)...)
+	require.Error(t, err, "9, one of them twice: the resource counts them as given")
+	assert.Contains(t, err.Error(), "at most 8 redirect URIs")
+
+	const suffix = ":/oauth/callback"
+	longest := "org." + strings.Repeat("a", 255-len("org.")-len(suffix)) + suffix
+	require.Len(t, longest, 255)
+	assert.True(t, regexp.MustCompile(field["items"].(map[string]any)["pattern"].(string)).MatchString(longest), "the resource takes it")
+	assert.NoError(t, renders(longest), "255 characters")
+	tooLong := "org.a" + longest[len("org."):]
+	require.Len(t, tooLong, 256)
+	err = renders(tooLong)
+	require.Error(t, err, "256 characters")
+	assert.Contains(t, err.Error(), "a redirect URI has at most 255 characters")
+	assert.Contains(t, err.Error(), "has 256")
 }

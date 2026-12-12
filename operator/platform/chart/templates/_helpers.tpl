@@ -338,11 +338,19 @@ z.mobileRedirectsNamed — the redirect URIs of identity.mobileRedirectUris, as 
 JSON list, each once and in its order. Each is an app's id and
 ":/oauth/callback": the realm Job reads its lists by spaces and bars, and a
 wildcard or a web address would send a sign-in's code elsewhere, so anything
-else is refused, as the CRD refuses it.
+else is refused, as the CRD refuses it; and so are more than 8 of them, or one
+longer than 255 characters, the CRD's limits.
 */}}
 {{- define "z.mobileRedirectsNamed" -}}
 {{- $named := list -}}
-{{- range .Values.identity.mobileRedirectUris -}}
+{{- $given := .Values.identity.mobileRedirectUris | default list -}}
+{{- if gt (len $given) 8 -}}
+{{- fail (printf "identity.mobileRedirectUris: at most 8 redirect URIs, and %d are given" (len $given)) -}}
+{{- end -}}
+{{- range $given -}}
+{{- if gt (len (toString .)) 255 -}}
+{{- fail (printf "identity.mobileRedirectUris: a redirect URI has at most 255 characters, and the one that starts %q has %d" (trunc 40 (toString .)) (len (toString .))) -}}
+{{- end -}}
 {{- if not (regexMatch "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:/oauth/callback$" (toString .)) -}}
 {{- fail (printf "identity.mobileRedirectUris: %q is not an app's id and :/oauth/callback, such as org.example.app:/oauth/callback" (toString .)) -}}
 {{- end -}}

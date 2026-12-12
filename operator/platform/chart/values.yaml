@@ -30,6 +30,7 @@ identity:
   # io.github.zaentrum.chino:/oauth/callback and
   # cloud.nalet.chino:/oauth/callback, which are always there. With an external
   # provider or another mobileClientId: those registered there, and only those.
+  # At most 8, each at most 255 characters.
   mobileRedirectUris: []
   # The audience every service takes a token for. With an external provider:
   # what its realm's clients make their tokens for. The bundled realm makes
