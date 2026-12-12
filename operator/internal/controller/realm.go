@@ -88,6 +88,11 @@ const (
 // chino-api that runs names it already, which it did after such a run. The
 // runs are kept for a day, so the second is what holds between them.
 //
+// While a restore is in flight chino-api names none; it is stopped then
+// anyway. A restore brings back the realm of its dump, which may lack a URI
+// added since, and removes the realm's runs: so afterwards nothing counts as
+// named already, and the URIs come back with the realm run after the restore.
+//
 // A chino-api that isn't there yet is given all of them: it is a new
 // install's, whose realm is imported with them. With external identity, and
 // for a client the admin made in the bundled realm, the URIs are those the
@@ -101,6 +106,10 @@ func (r *ZaentrumReconciler) holdMobileRedirects(ctx context.Context, z *zaentru
 	}
 	wanted := splitList(renderedEnv(api, mobileRedirectsEnv))
 	if len(wanted) == 0 {
+		return nil
+	}
+	if _, inFlight := restoring(z); inFlight {
+		setRenderedEnv(api, mobileRedirectsEnv, "")
 		return nil
 	}
 	runs, err := r.realmRuns(ctx, z)

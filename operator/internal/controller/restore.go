@@ -191,7 +191,8 @@ func (r *ZaentrumReconciler) stepRestore(ctx context.Context, z *zaentrumv1alpha
 		log.FromContext(ctx).Info("restore: ended", "dump", dump, "result", string(result), "job", rs.Job)
 		if result == zaentrumv1alpha1.RestoreSucceeded {
 			// The restored realm holds what was imported or set when the dump
-			// was made; the realm Job brings it in step again.
+			// was made; the realm Job brings it in step again, and chino-api
+			// names the phone apps' redirect URIs once it has (realm.go).
 			runs, err := r.realmRuns(ctx, z)
 			for i := range runs {
 				if err == nil {

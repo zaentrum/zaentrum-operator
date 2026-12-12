@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,6 +141,48 @@ func Test3C21ARedirectIsNamedOnceTheRealmHasIt(t *testing.T) {
 	e.forget()
 	e.reconcile()
 	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "no run left, and nothing changed")
+}
+
+// 3.C21: a restore brings back the realm of its dump, which may lack a URI
+// added since. While it is in flight chino-api names none, so afterwards none
+// counts as named already: they come back with the realm run after it.
+func Test3C21AfterARestoreARedirectWaitsForTheRealmRun(t *testing.T) {
+	e := redirectsEnv{newPlatformEnv(t, verifyCR(), nil)}
+	e.reconcile()
+	e.keycloakUp()
+	e.reconcile()
+	e.end(true)
+	e.reconcile()
+	require.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the realm has them")
+
+	e.listOnClaim(aDump)
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) {
+		z.Annotations = map[string]string{zaentrumv1alpha1.RestoreRequestAnnotation: aDump}
+	})
+	e.clock = e.clock.Add(time.Minute)
+	e.reconcile()
+	require.Equal(t, "Restoring", e.zaentrum().Status.Phase)
+	assert.Nil(t, e.named(), "while the restore is in flight")
+
+	e.endRestoreJob()
+	e.clock = e.clock.Add(time.Minute)
+	e.reconcile()
+	require.Equal(t, zaentrumv1alpha1.RestoreSucceeded, e.zaentrum().Status.Backup.Restore.Result)
+	assert.Empty(t, e.runs(), "the realm runs again over the restored realm")
+	assert.Nil(t, e.named(), "the pass that reads the end")
+
+	e.clock = e.clock.Add(time.Minute)
+	e.reconcile()
+	assert.Equal(t, int32(1), *e.api().Spec.Replicas, "chino-api runs again")
+	assert.Nil(t, e.named(), "restored: the realm has not run")
+
+	e.keycloakUp()
+	e.reconcile()
+	require.Len(t, e.runs(), 1)
+	assert.Nil(t, e.named(), "the run is in flight")
+	e.end(true)
+	e.reconcile()
+	assert.Equal(t, []string{ownRedirect, earlierRedirect}, e.named(), "the restored realm has them again")
 }
 
 // 3.C21: a fork's redirect URI added later waits for its run, and those
