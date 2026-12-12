@@ -1,5 +1,5 @@
 {{- if .Values.routing.provisionRoutes }}
-# Routing profile: SINGLE-ORIGIN PATHS (B1) on the demo host. Public traffic is
+# Routing profile: SINGLE-ORIGIN PATHS (B1) on the platform's host. Public traffic is
 # TLS-terminated at the OKD router and forwarded to HTTP backends; HTTP remains
 # allowed for the in-cluster issuer path. The router's own certificate, or with
 # tls.enabled the platform's, inline (z.routeTLS). The OKD router matches most-specific
@@ -7,14 +7,14 @@
 # NOTE: /chino + /portal assume the SPAs are built for that sub-path base; if
 # not, switch to the subdomains profile (routes-subdomains.yaml).
 #
-# (To serve the main app at the host root instead, change zaentrum-demo-chino
+# (To serve the main app at the host root instead, change zaentrum-chino
 #  path to "/" — see SPEC §Routing.)
 # Front door: bare / -> the portal, whose nginx 302s / -> /portal/ (the launchpad).
 # This is also the catch-all; the more-specific /chino //portal //manage //api //auth win.
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-root
+  name: zaentrum-root
   labels: { app: zaentrum-portal, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}
@@ -32,7 +32,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-chino
+  name: zaentrum-chino
   labels: { app: chino-web, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
   annotations: { haproxy.router.openshift.io/timeout: "4h" }
 spec:
@@ -50,7 +50,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-portal
+  name: zaentrum-portal
   labels: { app: zaentrum-portal, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
   annotations: { haproxy.router.openshift.io/timeout: "4h" }
 spec:
@@ -67,7 +67,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-katalog
+  name: zaentrum-katalog
   labels: { app: katalog-manager-ui, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
   annotations: { haproxy.router.openshift.io/timeout: "4h" }
 spec:
@@ -83,7 +83,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-katalog-manage
+  name: zaentrum-katalog-manage
   labels: { app: katalog-manage-ui, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
   annotations: { haproxy.router.openshift.io/timeout: "4h" }
 spec:
@@ -96,7 +96,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-api
+  name: zaentrum-api
   labels: { app: chino-api, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
   annotations: { haproxy.router.openshift.io/timeout: "4h" }
 spec:
@@ -109,7 +109,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-manage-api
+  name: zaentrum-manage-api
   labels: { app: katalog-manager-api, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}
@@ -123,7 +123,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-portal-api
+  name: zaentrum-portal-api
   labels: { app: portal-api, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}
@@ -143,7 +143,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-auth
+  name: zaentrum-auth
   labels: { app: keycloak, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}
@@ -155,7 +155,7 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-auth-resources
+  name: zaentrum-auth-resources
   labels: { app: keycloak, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}
@@ -165,15 +165,15 @@ spec:
   {{- include "z.routeTLS" (dict "root" $ "policy" "Allow") | nindent 2 }}
 {{- end }}
 ---
-# The neutral chino-web SPA's OIDC redirect_uri is origin/auth/callback, which on this
-# SINGLE-ORIGIN demo collides with the /auth → keycloak route above (in prod Keycloak is
-# a separate host, so no collision). A MORE-SPECIFIC route sends just /auth/callback to
+# The chino-web SPA's OIDC redirect_uri is origin/auth/callback, which on this
+# SINGLE-ORIGIN profile collides with the /auth → keycloak route above (where Keycloak
+# has a host of its own, there is no collision). A MORE-SPECIFIC route sends just /auth/callback to
 # chino-web so the SPA (nginx serves index.html there) processes the auth code; every
 # other /auth/* path (realms/discovery/token/login) still routes to Keycloak.
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: zaentrum-demo-auth-callback
+  name: zaentrum-auth-callback
   labels: { app: chino-web, app.kubernetes.io/part-of: {{ .Values.global.partOf }} }
 spec:
   host: {{ .Values.global.hostname }}

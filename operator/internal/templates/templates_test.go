@@ -120,7 +120,7 @@ func TestRenderDemoProfile(t *testing.T) {
 	assert.NotNil(t, find(t, objs, "Deployment", "analyzer"), "pipeline on")
 	assert.NotNil(t, find(t, objs, "Deployment", "transcoder"), "pipeline on")
 	assert.Greater(t, count(objs, "Route"), 0, "OpenShift Routes")
-	assert.NotNil(t, find(t, objs, "Route", "zaentrum-demo-chino"), "chino under /chino of the one host")
+	assert.NotNil(t, find(t, objs, "Route", "zaentrum-chino"), "chino under /chino of the one host")
 	assert.Equal(t, 0, count(objs, "Ingress"), "no Ingress in demo")
 	assert.Equal(t, 0, count(objs, "Secret"), "external secrets → none rendered")
 	assert.Nil(t, find(t, objs, "PersistentVolumeClaim", "media"), "external media PVC")
@@ -271,7 +271,7 @@ func TestRenderSharedBetaProfile(t *testing.T) {
 	}
 	// On a host of its own the SPA is laid out at /: under /chino of the main
 	// host it would answer a page whose assets that host does not have.
-	assert.Nil(t, find(t, objs, "Route", "zaentrum-demo-chino"), "no /chino on the main host beside chino's own")
+	assert.Nil(t, find(t, objs, "Route", "zaentrum-chino"), "no /chino on the main host beside chino's own")
 
 	dep := find(t, objs, "Deployment", "chino-api")
 	require.NotNil(t, dep)
@@ -312,8 +312,8 @@ func TestRenderSharedBetaProfile(t *testing.T) {
 	assert.Contains(t, pa, "CHINO_PUBLIC_URL value:https://chino.example.com/", "chino tile gets the subdomain origin")
 	assert.Equal(t, "chino-beta,zae", envValue(t, objs2, "portal-api", "PORTAL_ADMIN_CLIENTS"),
 		"admin requests come from the per-instance client the portal signs in with, and the CLI")
-	assert.Nil(t, find(t, objs2, "Route", "zaentrum-demo-auth"), "no bundled-keycloak /auth route in external identity")
-	assert.NotNil(t, find(t, objs2, "Route", "zaentrum-demo-auth-callback"), "SPA callback route stays")
+	assert.Nil(t, find(t, objs2, "Route", "zaentrum-auth"), "no bundled-keycloak /auth route in external identity")
+	assert.NotNil(t, find(t, objs2, "Route", "zaentrum-auth-callback"), "SPA callback route stays")
 }
 
 // On OpenShift the SCC gives every pod its user, and a fixed one would fall

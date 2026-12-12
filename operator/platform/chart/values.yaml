@@ -197,8 +197,8 @@ tls:
 
 routing:
   provisionIngress: true    # plain-k8s Ingress (single-origin paths)
-  provisionRoutes: false    # OpenShift Routes (demo)
-  # pathRouted = everything on global.hostname (profile B1, the demo).
+  provisionRoutes: false    # OpenShift Routes (an OKD or OpenShift install)
+  # pathRouted = everything on global.hostname (profile B1).
   # subdomains = chino gets its OWN host (hosts.chino) serving the SPA at /
   #              (+ /api, /stream there); the platform surfaces stay on
   #              global.hostname. Requires DNS + TLS for the extra host.
