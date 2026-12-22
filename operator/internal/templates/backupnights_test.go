@@ -150,6 +150,9 @@ func thenAGoodRestore(t *testing.T, n *nights) {
 		good, after, since := n.left()
 		if night <= 30 {
 			require.Equal(t, 7, good, "night %d", night)
+			if night == 30 {
+				n.say("30 nights after the good restore")
+			}
 			return
 		}
 		require.Zero(t, good, "night %d", night)

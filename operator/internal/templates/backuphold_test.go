@@ -195,6 +195,13 @@ func TestTheBackupHoldsWhatWasMadeBeforeAFailedRestore(t *testing.T) {
 		assert.Equal(t, append(held(before[:2]...), [2]string{theirs, "OtherInstallation"}), s.Held)
 	})
 
+	t.Run("the one held takes no place", func(t *testing.T) {
+		e, after, before, theirs := claim(t)
+		s := e.pruneRun("4", map[string]string{"KEEP_LAST_BEFORE": failed})
+		assert.Equal(t, []string{s.Dump, after[0], after[1], before[0], before[1], theirs}, e.onClaim())
+		assert.Equal(t, append(held(before[0]), [2]string{theirs, "OtherInstallation"}), s.Held, "%s is the fourth of the newest", before[1])
+	})
+
 	t.Run("a success less than 30 days ago lets none go", func(t *testing.T) {
 		e, _, before, _ := claim(t)
 		e.pruneRun("2", map[string]string{"KEEP_BEFORE": failed, "RESTORED_AT": time.Now().Add(-36 * time.Hour).UTC().Format(time.RFC3339)})
