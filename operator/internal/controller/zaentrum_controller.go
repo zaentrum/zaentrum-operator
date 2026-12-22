@@ -213,6 +213,9 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if runs == "" {
 		runs = decision.RenderTag
 	}
+	// Whether the backups remove nothing, as a restore failed, is read first:
+	// a new request answered below overwrites what says so (backuphold.go).
+	keepAll := r.planPruningHold(ctx, &z)
 	restore := r.planRestore(ctx, &z, db.copying, runs)
 	restoreDump := restore.dump
 	if restoreDump != "" {
@@ -270,6 +273,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	vals.LibraryVolumes = libraryVolumes
 	vals.OpenShift = openShift
 	vals.BackupSuspend = backupAsk.hold
+	vals.BackupKeepAll = keepAll
 	vals.Version = target
 	if update.hold {
 		vals.Version = update.from

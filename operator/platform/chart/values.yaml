@@ -120,7 +120,8 @@ storage:
 
 # Backups of the bundled Postgres (templates/backup.yaml): a CronJob dumps every
 # platform database (databases.*) into the claim backups, with a checksum of
-# each file, and keeps the newest `retention` dumps.
+# each file, and keeps the newest `retention` dumps. A dump made by an install
+# of the operator's (one with a backup.json) is not removed here.
 backup:
   enabled: null            # null: on wherever the bundled Postgres keeps its data on a claim
   schedule: "@daily"
@@ -133,6 +134,10 @@ backup:
   # it from a backup asked for with zaentrum.io/backup-request to its answer,
   # and while one runs.
   suspend: false
+  # true: a backup removes no dump. The operator sets it from a restore that
+  # failed until one succeeds, or pruning is resumed
+  # (zaentrum.io/backup-pruning-resume).
+  keepAll: false
   # A dump's name, e.g. 2026-10-04T00-00-05Z: stop every client of the
   # database and restore it (templates/postgres-restore.yaml, a post-upgrade
   # hook). Upgrade again without it to start them. The operator does both for

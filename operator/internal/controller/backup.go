@@ -57,6 +57,19 @@ type backupReport struct {
 	Databases map[string]backupDatabase `json:"databases"`
 	Kept      []string                  `json:"kept"`
 	Free      int64                     `json:"free"`
+	// Holds counts the dumps held back, and Held names the first of them,
+	// each with why: [dump, reason].
+	Holds int         `json:"holds"`
+	Held  [][2]string `json:"held"`
+}
+
+// held is the summary's held dumps as status.backup.held holds them.
+func (rep backupReport) held() []zaentrumv1alpha1.HeldDump {
+	var out []zaentrumv1alpha1.HeldDump
+	for _, h := range rep.Held {
+		out = append(out, zaentrumv1alpha1.HeldDump{Name: h[0], Reason: h[1]})
+	}
+	return out
 }
 
 type backupDatabase struct {
@@ -81,7 +94,7 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 		meta.RemoveStatusCondition(&z.Status.Conditions, condTypeBackup)
 		b := &zaentrumv1alpha1.BackupStatus{}
 		if z.Status.Backup != nil {
-			b.Restore, b.Request = z.Status.Backup.Restore, z.Status.Backup.Request
+			b.Restore, b.Request, b.PruningHeld = z.Status.Backup.Restore, z.Status.Backup.Request, z.Status.Backup.PruningHeld
 		}
 		if request := backupRequest(z); request != "" {
 			r.answerBackup(ctx, z, b, request, "backups: the backup asked for is refused: the databases are external")
@@ -142,6 +155,7 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 					if len(b.Dumps) > maxBackupDumps {
 						b.Dumps = b.Dumps[:maxBackupDumps]
 					}
+					b.Held = rep.held()
 				}
 			}
 		} else if b.LastFailure == nil || end.After(b.LastFailure.Time) {
@@ -161,7 +175,11 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 	}
 	var status metav1.ConditionStatus
 	var reason, msg string
-	ending := updateEnding(update, all)
+	var ending string
+	if on {
+		ending = pruningEnding(b)
+	}
+	ending += updateEnding(update, all)
 	switch {
 	case !on:
 	case latest == nil:
@@ -207,6 +225,9 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 		if ok {
 			msg = fmt.Sprintf("%s: %d databases, %s; %d dumps kept, %s free", rep.Dump, len(rep.Databases),
 				bytesOf(rep.Bytes), len(rep.Kept), bytesOf(rep.Free))
+			if rep.Holds > 0 {
+				msg += fmt.Sprintf("; %d of them held back from removal", rep.Holds)
+			}
 		}
 		if to := updatedAfter(latest, version); to != "" && endedBeforeTheBound(latest) {
 			msg += "; made before the update to " + to

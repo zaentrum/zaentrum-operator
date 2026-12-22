@@ -275,7 +275,7 @@ const RestoreAnyVersionAnnotation = "zaentrum.io/restore-any-version"
 // BackupSpec configures backups of the bundled Postgres (databases.mode perApp
 // or single): a CronJob dumps every platform database into the claim backups,
 // each dump a directory with a checksum of each of its files, and keeps the
-// newest Retention.
+// platform's newest Retention, with those held back (status.backup.held).
 type BackupSpec struct {
 	// Enabled runs the backups. Unset: on wherever the bundled Postgres keeps its
 	// data on a claim — a new install — and off where it still runs on an
@@ -296,8 +296,12 @@ type BackupSpec struct {
 	// +optional
 	TimeZone string `json:"timeZone,omitempty"`
 
-	// Retention is how many dumps are kept, newest first: once a backup is
-	// complete, older dumps beyond it are removed. Default 7.
+	// Retention is how many of the platform's own dumps are kept, newest first:
+	// once a backup is complete, older ones beyond it are removed. A dump of
+	// another platform's, or of nobody that can be told, is not removed, nor
+	// the newest before a change of version for 30 days; after a restore that
+	// failed none is (status.backup.held, status.backup.pruningHeld). Default
+	// 7.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Retention int32 `json:"retention,omitempty"`
@@ -317,6 +321,12 @@ type BackupSpec struct {
 	// +optional
 	ClaimName string `json:"claimName,omitempty"`
 }
+
+// BackupPruningResumeAnnotation lets backups remove dumps again after a restore
+// that failed, without another restore: its value is
+// status.backup.pruningHeld.since, so that it lets go of that failure's hold
+// and of no later one.
+const BackupPruningResumeAnnotation = "zaentrum.io/backup-pruning-resume"
 
 // BackupRequestAnnotation asks for one backup now: a value status.backup.request
 // has not answered starts one from the backup CronJob's own Job once no backup
@@ -1109,6 +1119,16 @@ type BackupStatus struct {
 	// +optional
 	Dumps []string `json:"dumps,omitempty"`
 
+	// Held are the dumps the latest backup that succeeded held back from
+	// removal, newest first, and why: 25 at most.
+	// +optional
+	Held []HeldDump `json:"held,omitempty"`
+
+	// PruningHeld says that backups remove no dump, as a restore failed, since
+	// when; empty while they do.
+	// +optional
+	PruningHeld *PruningHold `json:"pruningHeld,omitempty"`
+
 	// Sets are the sets on the backups' claim, newest first, as its measuring
 	// found them: the newest 30, fewer where 30 do not fit its report, and one
 	// a restore asked for by name, however old.
@@ -1148,6 +1168,29 @@ type BackupStatus struct {
 	// asked for.
 	// +optional
 	Restore *RestoreStatus `json:"restore,omitempty"`
+}
+
+// HeldDump is a dump the backups do not remove, however old.
+type HeldDump struct {
+	// Name is the dump's directory.
+	Name string `json:"name"`
+
+	// Reason is why: OtherInstallation (another platform made it),
+	// UnknownMaker (nothing says who did) or BeforeVersionChange (the newest
+	// made before a change of the version that runs, held for 30 days).
+	Reason string `json:"reason"`
+}
+
+// PruningHold says why backups remove no dump.
+type PruningHold struct {
+	// Since is when the restore failed. The annotation
+	// zaentrum.io/backup-pruning-resume with this time ends the hold.
+	Since metav1.Time `json:"since"`
+
+	// Restore is the zaentrum.io/restore-request value of the restore that
+	// failed.
+	// +optional
+	Restore string `json:"restore,omitempty"`
 }
 
 // BackupSet is one set on the backups' claim.

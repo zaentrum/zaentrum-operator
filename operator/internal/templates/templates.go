@@ -113,6 +113,10 @@ type Values struct {
 	// the schedule's run and the one asked for never write at once
 	// (backuprequest.go).
 	BackupSuspend bool
+	// BackupKeepAll has the backups remove no dump. The reconciler sets it
+	// from a restore that failed until one succeeds, or pruning is resumed
+	// (backuphold.go).
+	BackupKeepAll bool
 	// BackupSchedule, when set, is the schedule and zone the backups' CronJob
 	// is given in place of spec.backup's: those it has already, while
 	// spec.backup.timeZone is refused (backupzone.go).
@@ -373,6 +377,7 @@ func (v Values) chartValues() map[string]interface{} {
 		"claimName": spec.Backup.ClaimName,
 		"restore":   v.RestoreDump,
 		"suspend":   v.BackupSuspend,
+		"keepAll":   v.BackupKeepAll,
 	}
 	if s := v.BackupSchedule; s != nil {
 		backup["schedule"], backup["timeZone"] = s.Schedule, s.TimeZone

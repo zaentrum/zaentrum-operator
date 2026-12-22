@@ -130,8 +130,12 @@ spec:
                     type: boolean
                   retention:
                     description: |-
-                      Retention is how many dumps are kept, newest first: once a backup is
-                      complete, older dumps beyond it are removed. Default 7.
+                      Retention is how many of the platform's own dumps are kept, newest first:
+                      once a backup is complete, older ones beyond it are removed. A dump of
+                      another platform's, or of nobody that can be told, is not removed, nor
+                      the newest before a change of version for 30 days; after a restore that
+                      failed none is (status.backup.held, status.backup.pruningHeld). Default
+                      7.
                     format: int32
                     minimum: 1
                     type: integer
@@ -1023,6 +1027,27 @@ spec:
                     items:
                       type: string
                     type: array
+                  held:
+                    description: |-
+                      Held are the dumps the latest backup that succeeded held back from
+                      removal, newest first, and why: 25 at most.
+                    items:
+                      description: HeldDump is a dump the backups do not remove, however old.
+                      properties:
+                        name:
+                          description: Name is the dump's directory.
+                          type: string
+                        reason:
+                          description: |-
+                            Reason is why: OtherInstallation (another platform made it),
+                            UnknownMaker (nothing says who did) or BeforeVersionChange (the newest
+                            made before a change of the version that runs, held for 30 days).
+                          type: string
+                      required:
+                      - name
+                      - reason
+                      type: object
+                    type: array
                   job:
                     description: Job is the latest backup's Job.
                     type: string
@@ -1041,6 +1066,25 @@ spec:
                       ended.
                     format: date-time
                     type: string
+                  pruningHeld:
+                    description: |-
+                      PruningHeld says that backups remove no dump, as a restore failed, since
+                      when; empty while they do.
+                    properties:
+                      restore:
+                        description: |-
+                          Restore is the zaentrum.io/restore-request value of the restore that
+                          failed.
+                        type: string
+                      since:
+                        description: |-
+                          Since is when the restore failed. The annotation
+                          zaentrum.io/backup-pruning-resume with this time ends the hold.
+                        format: date-time
+                        type: string
+                    required:
+                    - since
+                    type: object
                   request:
                     description: |-
                       Request is the last zaentrum.io/backup-request value answered: the backup

@@ -28,13 +28,23 @@
 # the dot is complete. What a run that was stopped or died left behind goes
 # before a run writes anything; one run at a time writes the claim (the
 # CronJob's concurrencyPolicy, and the operator's hold on the schedule), so
-# none is another's that still runs. Then the newest RETENTION dumps stay, and
-# older ones go.
+# none is another's that still runs. Then this platform's newest RETENTION dumps
+# stay, and its older ones go. A dump held back is not removed, however old:
+#   OtherInstallation    its backup.json names another platform's uid
+#   UnknownMaker         nothing says who made it: no backup.json that can be
+#                        read, or no uid in it. Without PLATFORM_UID (plain
+#                        Helm, whose dumps have no backup.json), one with a
+#                        backup.json
+#   BeforeVersionChange  this platform's newest dump before a change of the
+#                        version that runs, for 30 days from when it was made
+# One of the first two kinds does not count towards RETENTION. With KEEP_ALL, a
+# restore that failed, no dump is removed.
 #
 # Secrets travel in the environment only (PGPASSWORD, from Secret
 # zaentrum-db). On success the termination message is a summary in JSON — the
-# dump, its size, the databases, the dumps kept — which the operator reads into
-# status.backup; on failure it is the reason, and only the reason.
+# dump, its size, the databases, the dumps kept and those held back — which the
+# operator reads into status.backup; on failure it is the reason, and only the
+# reason.
 #
 # Environment (set by the Job):
 #   PGHOST, PGUSER, PGPASSWORD   the bundled Postgres and its superuser
@@ -43,6 +53,8 @@
 #   RETENTION                    how many dumps to keep
 #   RECORD_DIR                   the ConfigMap zaentrum-backup: platform,
 #                                resource, secrets, addons
+#   PLATFORM_UID                 the platform's uid, under the operator
+#   KEEP_ALL                     "true": remove no dump
 set -Eeuo pipefail
 
 termlog=${TERMINATION_LOG:-/dev/termination-log}
@@ -54,8 +66,15 @@ partial=""
 fail() {
 	trap - ERR
 	[ -z "$partial" ] || rm -rf "$partial"
-	printf '%s' "$*" >"$termlog" 2>/dev/null || true
-	printf 'postgres-backup: %s\n' "$*" >&2
+	local why=$*
+	# Nothing is removed to make room: a claim that fills up is said.
+	if [ "${KEEP_ALL:-}" = true ]; then
+		local free
+		free=$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 { printf "%.0f", $4 * 1024 }' || true)
+		why="$why; no dump is removed since a restore failed, and ${free:-?} bytes are free on the claim"
+	fi
+	printf '%s' "$why" >"$termlog" 2>/dev/null || true
+	printf 'postgres-backup: %s\n' "$why" >&2
 	exit 1
 }
 trap 'fail "the backup stopped at line $LINENO of postgres-backup.sh; the Job log says why"' ERR
@@ -152,23 +171,81 @@ partial=""
 bytes=$(du -sk "$dir/$name" | cut -f1)
 say "wrote $name"
 
-# Keep the newest RETENTION dumps; remove the rest, and any unfinished one.
-kept=()
+# field prints the value of a string field of a flat JSON object, or nothing.
+field() { printf '%s' "$2" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"; }
+
+# platform_of prints the platform of a dump's backup.json, its first field, or
+# nothing: nothing further on in the file is read for it.
+platform_of() {
+	[ -f "$1" ] && [ -r "$1" ] || return 0
+	head -c 4096 "$1" | tr -d '\n\r' |
+		sed -n 's/^[[:space:]]*{[[:space:]]*"platform"[[:space:]]*:[[:space:]]*{\([^{}]*\)}.*$/\1/p'
+}
+
+# began is when the dump of that name began, in seconds since 1970, reckoned
+# from the name: the image's date and others read a time each their own way.
+began() {
+	local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) yoe doy
+	[ "$m" -gt 2 ] || y=$((y - 1))
+	yoe=$((y % 400))
+	doy=$(((153 * ((m + 9) % 12) + 2) / 5 + d - 1))
+	printf '%s' $(((y / 400 * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 +
+		10#${1:11:2} * 3600 + 10#${1:14:2} * 60 + 10#${1:17:2}))
+}
+
+# Keep this platform's newest RETENTION dumps and those held back, newest first;
+# remove the rest.
+dumps=()
 while IFS= read -r d; do
-	kept+=("$d")
+	dumps+=("$d")
 done < <(cd "$dir" && find . -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]-[0-9][0-9]-[0-9][0-9]Z' |
 	sed 's|^\./||' | LC_ALL=C sort -r)
-for ((i = RETENTION; i < ${#kept[@]}; i++)); do
-	rm -rf "${dir:?}/${kept[$i]}"
-	say "removed ${kept[$i]}, older than the newest $RETENTION"
+now=$(date -u +%s)
+kept=()
+own=0 newer="" holds=0 held_json=""
+for d in "${dumps[@]}"; do
+	why="" version=""
+	if [ -n "${PLATFORM_UID:-}" ]; then
+		platform=$(platform_of "$dir/$d/backup.json")
+		uid=$(field uid "$platform")
+		case $uid in
+		"$PLATFORM_UID") version=$(field version "$platform") ;;
+		"") why=UnknownMaker ;;
+		*) why=OtherInstallation ;;
+		esac
+	elif [ -e "$dir/$d/backup.json" ]; then
+		why=UnknownMaker
+	fi
+	if [ -z "$why" ]; then
+		own=$((own + 1))
+		if [ -n "$version" ]; then
+			# The next newer dump of this platform's names another version.
+			if [ -n "$newer" ] && [ "$version" != "$newer" ] && [ $((now - $(began "$d"))) -lt $((30 * 86400)) ]; then
+				why=BeforeVersionChange
+			fi
+			newer=$version
+		fi
+	fi
+	if [ -z "$why" ] && [ "$own" -gt "$RETENTION" ] && [ "${KEEP_ALL:-}" != true ]; then
+		rm -rf "${dir:?}/$d"
+		say "removed $d, older than the newest $RETENTION"
+		continue
+	fi
+	kept+=("$d")
+	if [ -n "$why" ]; then
+		holds=$((holds + 1))
+		[ "$holds" -gt 25 ] || held_json+="${held_json:+,}[$(js "$d"),\"$why\"]"
+		say "$d is held back: $why"
+	fi
 done
-[ ${#kept[@]} -le "$RETENTION" ] || kept=("${kept[@]:0:$RETENTION}")
 
 free=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
 kept_json=""
 for d in "${kept[@]:0:50}"; do
 	kept_json+="${kept_json:+,}$(js "$d")"
 done
-summary="{\"v\":1,\"dump\":$(js "$name"),\"bytes\":$((bytes * 1024)),\"databases\":{$dbs_json},\"kept\":[$kept_json],\"free\":$((free * 1024))}"
+# The first 25 held back are named; holds counts them all.
+[ "$holds" -eq 0 ] || held_json=",\"holds\":$holds,\"held\":[$held_json]"
+summary="{\"v\":1,\"dump\":$(js "$name"),\"bytes\":$((bytes * 1024)),\"databases\":{$dbs_json},\"kept\":[$kept_json],\"free\":$((free * 1024))$held_json}"
 say "$summary"
 printf '%s' "$summary" >"$termlog" 2>/dev/null || true

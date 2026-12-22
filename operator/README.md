@@ -623,7 +623,7 @@ spec:
     enabled: true          # unset: on wherever the bundled Postgres is on a claim
     schedule: "@daily"     # a CronJob schedule, read in timeZone
     timeZone: Europe/Zurich  # unset: the time zone of the cluster's controller manager
-    retention: 7           # dumps kept, newest first
+    retention: 7           # the platform's own dumps kept, newest first
     size: 5Gi              # the claim backups, ReadWriteOnce
     className: ""          # empty: the Postgres's StorageClass
     claimName: ""          # an existing claim instead, e.g. one kept from before
@@ -648,9 +648,10 @@ backups/2026-10-04T00-00-05Z/
   SHA256SUMS      the sha256 of each file above, backup.json's included
 ```
 
-It is written as `.partial-<name>` and renamed once whole; then the newest
-`retention` dumps stay and the rest go. Each database's dump is one consistent
-snapshot of it; the databases are dumped one after another.
+It is written as `.partial-<name>` and renamed once whole; then the platform's
+newest `retention` dumps stay and its older ones go, but those held back
+(below). Each database's dump is one consistent snapshot of it; the databases
+are dumped one after another.
 
 `backup.json` says what made the set, `platform` its first field:
 
@@ -681,6 +682,51 @@ a password that holds a comma or a slash makes it, is written as
 ConfigMap `zaentrum-backup`, which the backup's Job mounts; without it, as under
 plain Helm, the set is made without `backup.json` and the Job's log says so. A
 restore reads none of it into the install: it changes no setting.
+
+**Dumps held back.** A run tells from each dump's `backup.json` which dumps are
+not to be removed, however old:
+
+| reason | the dump | for how long |
+|---|---|---|
+| `OtherInstallation` | names another platform's uid: a claim kept from an earlier install, or another's | until you delete it |
+| `UnknownMaker` | has no `backup.json` the run can read, or no uid in it: made before sets held one, or under plain Helm | until you delete it |
+| `BeforeVersionChange` | is the platform's newest before a change of the version that runs, an update or its undoing | 30 days from when it was made |
+
+Dumps of the first two kinds do not count towards `retention`. Plain Helm has no
+uid to tell by: there, the dumps without `backup.json` are its own, and one with
+a `backup.json` is held back.
+
+**After a restore that failed no dump is removed**, as the databases may be
+partly restored and what is dumped from then on may be worth nothing. It lasts
+until a restore succeeds, or until you say the databases are good as they are:
+
+```sh
+kubectl -n zaentrum get zaentrum zaentrum -o jsonpath='{.status.backup.pruningHeld.since}'; echo
+kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
+  zaentrum.io/backup-pruning-resume=2026-10-04T09:12:00Z   # that time
+```
+
+The time is that failure's: the annotation resumes nothing after a later one.
+Leave it on the Zaentrum, as without it a restore that still reads `Failed`
+holds again. An install whose last restore reads `Failed` when the operator
+gains this is held from then on. A claim that fills up meanwhile is not emptied
+to make room: the backup fails, and says how much is free. Grow the claim, or
+delete dumps you do not need.
+
+```yaml
+status:
+  backup:
+    held:                            # the first 25, newest first
+    - { name: 2026-10-01T00-00-04Z, reason: BeforeVersionChange }
+    # pruningHeld:                   # while no dump is removed
+    #   since: 2026-10-04T09:12:00Z
+    #   restore: 2026-10-03T00-00-04Z
+```
+
+The `Backup` condition counts the dumps held back, and says when none is
+removed. A new restore request, a refused one too, leaves the hold as it is.
+Under plain Helm nothing tracks a restore: set `backup.keepAll=true` to have no
+dump removed.
 
 **Time zone.** `timeZone` is a name of the time zone database, such as
 `Europe/Zurich` or `UTC`, written to the CronJob (`backup.timeZone` under plain
@@ -1039,7 +1085,8 @@ The operator then:
    `Failed` (one database may already be restored, or all of them and Keycloak
    is not in step: the message says which; restore again) — and starts the
    clients again; after a success or a failure the realm Job runs again over
-   the restored realm.
+   the restored realm. After a failure no dump is removed until a restore
+   succeeds, or you say so ("Dumps held back", above).
 
 `status.backup.restore` and the `Restore` condition say where it is; a
 refusal's cause is the condition's reason: `NewerVersion`,

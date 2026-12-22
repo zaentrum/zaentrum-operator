@@ -56,6 +56,7 @@ var sinceThePin = []string{
 	"spec.identity.mobileRedirectUris", "spec.mail", "spec.alerts", "status.certificate", "status.components.notReadySince", "status.components.stalled", "status.backup.request", "status.backup.running",
 	"status.storage", "status.backup.sets", "spec.storage.libraryVolumes",
 	"spec.backup.timeZone", "status.backup.timeZone", "status.backup.nextRun", "status.backup.timeZoneRefused",
+	"status.backup.held", "status.backup.pruningHeld",
 }
 
 // withoutFields is a deep copy of a CRD spec with the given fields — dotted

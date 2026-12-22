@@ -4,10 +4,10 @@
 # A CronJob dumps every platform database, on backup.schedule, into a dump of
 # its own on the claim backups — pg_dump's custom format a database, the roles,
 # backup.json, what made the set, from the ConfigMap zaentrum-backup, and the
-# sha256 of each file — and keeps the newest backup.retention dumps
-# (files/postgres-backup.sh). Over the network, from the image the Postgres
-# runs, while the platform keeps serving. The operator reads each run's
-# summary from its pod into status.backup; a restore is
+# sha256 of each file — and keeps the platform's newest backup.retention dumps,
+# and those held back (files/postgres-backup.sh). Over the network, from the
+# image the Postgres runs, while the platform keeps serving. The operator reads
+# each run's summary from its pod into status.backup; a restore is
 # templates/postgres-restore.yaml.
 #
 # What a dump does not hold: the platform's Secrets (the database's own
@@ -112,6 +112,17 @@ spec:
                 # zaentrum-backup (templates/backup-record.yaml).
                 - name: RECORD_DIR
                   value: /record
+                # Under the operator: the dumps another platform made, or
+                # nobody can tell, are not removed; nor is any after a restore
+                # that failed (files/postgres-backup.sh).
+                {{- with .Values.platform.uid }}
+                - name: PLATFORM_UID
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- if eq (toString .Values.backup.keepAll) "true" }}
+                - name: KEEP_ALL
+                  value: "true"
+                {{- end }}
                 - name: HOME
                   value: /tmp
               securityContext:
