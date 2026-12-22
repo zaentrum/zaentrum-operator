@@ -982,6 +982,9 @@ The operator then:
    it, fails the restore, and the message says to name another username in
    Secret `zaentrum-keycloak-admin`; for a `demo` or `zaentrum-verify` a person made,
    and for a `demo` with another password, the message says that it was left.
+   A password counts as another one if it is newer than Keycloak's first admin,
+   which Keycloak makes right after it imported the realm; where that admin is
+   gone from the set, `demo` and `admin` are left.
 
    Nor does the step change a password it cannot: the message names each account
    that **keeps the password of the set**, which whoever knows it can go on

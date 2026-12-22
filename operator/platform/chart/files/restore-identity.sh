@@ -238,8 +238,10 @@ id=$(user_id master "$ADMIN_USERNAME") ||
 	fail "cannot look up the account $ADMIN_USERNAME of the realm master: $(why)"
 if [ -z "$id" ]; then
 	# The admin of the install that made the set had another name; that one
-	# keeps its password. Made by the recovery too, which marks it.
-	RECOVERY_PASSWORD=$ADMIN_PASSWORD "$kcsh" bootstrap-admin user --username "$ADMIN_USERNAME" --password:env=RECOVERY_PASSWORD --no-prompt ||
+	# keeps its password. Made by the recovery too, which marks it. It is a
+	# second provider beside the one that runs in here: with a small heap, both
+	# fit the container's memory.
+	RECOVERY_PASSWORD=$ADMIN_PASSWORD JAVA_OPTS_KC_HEAP="-Xms64m -Xmx256m" "$kcsh" bootstrap-admin user --username "$ADMIN_USERNAME" --password:env=RECOVERY_PASSWORD --no-prompt ||
 		fail "the provider's own recovery could not make the admin $ADMIN_USERNAME of the realm master; the Job log says why"
 	done_+=("made the realm master's admin $ADMIN_USERNAME")
 	say "${done_[0]}"

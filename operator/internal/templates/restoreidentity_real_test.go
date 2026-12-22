@@ -177,6 +177,7 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 		require.NoError(i.t, err, string(mem))
 		i.t.Logf("%s: %s held at most %d MiB, %d MiB with the page cache, of %d MiB", i.name, name, anon>>20, peak>>20, limit>>20)
 		assert.Zero(i.t, killed, "a process of %s was killed for want of memory", name)
+		assert.Less(i.t, anon, limit*2/3, "%s keeps a third of its limit free, for a set larger than this one", name)
 	}
 	return code, string(raw)
 }

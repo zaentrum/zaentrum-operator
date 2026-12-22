@@ -604,6 +604,7 @@ func TestRC13SetsThatDiffer(t *testing.T) {
 		require.Zero(t, r.exit, r.out)
 		assert.Equal(t, idpSecrets["ADMIN_PASSWORD"], r.password("master", "ops"))
 		assert.Equal(t, "that-admin", r.password("master", "admin"), "the set's keeps its password")
+		assert.Equal(t, []string{"heap -Xms64m -Xmx256m"}, r.lines("beside.log"), "beside the provider the recovery has a small heap")
 		assert.Contains(t, r.termlog, "made the realm master's admin ops, ")
 		assert.True(t, strings.HasSuffix(r.termlog, "; left as the set has it: the realm master's admin admin, which keeps the password of the set"), r.termlog)
 
