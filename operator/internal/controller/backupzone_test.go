@@ -171,7 +171,7 @@ func TestANewInstallWithABadZoneStillBacksUp(t *testing.T) {
 // refusal is worded with where the zone belongs. Another refusal of a schedule
 // stays as the cluster words it.
 func TestANewScheduleThatNamesItsZoneIsRefused(t *testing.T) {
-	const named = "spec.backup.schedule names a zone itself (TZ=), which the cluster takes in no new CronJob: " +
+	const named = "spec.backup.schedule names a zone itself (TZ=), which a cluster takes in no new CronJob since Kubernetes 1.29: " +
 		"write the schedule without it and name the zone in spec.backup.timeZone: "
 	for schedule, worded := range map[string]bool{"TZ=UTC 0 3 * * *": true, "CRON_TZ=UTC 0 3 * * *": true, "at midnight": false} {
 		z := verifyCR()

@@ -470,14 +470,16 @@ func (r *ZaentrumReconciler) backupRunEndedWhileRefused(ctx context.Context, z *
 // that refuses the resource, once nothing holds it still, as after a run that
 // measured the backups' claim (storage.go). A backup asked for, one that runs
 // or may still write, the backup before an update and a restore keep it held,
-// as they would on a pass that renders.
+// as they would on a pass that renders. So does a restore that failed, until
+// the CronJob is told of it, which this pass does not: its runs would remove
+// the dumps made before (backuphold.go).
 func (r *ZaentrumReconciler) scheduleMovesWhileRefused(ctx context.Context, z *zaentrumv1alpha1.Zaentrum) {
 	var cron batchv1.CronJob
 	if err := r.reader().Get(ctx, types.NamespacedName{Namespace: z.Namespace, Name: templates.BackupCronJobName}, &cron); err != nil ||
 		cron.Spec.Suspend == nil || !*cron.Spec.Suspend || cron.Annotations[annotationBackupBeforeUpdate] != "" {
 		return
 	}
-	if _, ok := restoring(z); ok {
+	if _, ok := restoring(z); ok || !toldOfHold(&cron, z) {
 		return
 	}
 	all, err := r.allBackupJobs(ctx, z)

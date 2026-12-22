@@ -55,8 +55,11 @@ type backupReport struct {
 	Dump      string                    `json:"dump"`
 	Bytes     int64                     `json:"bytes"`
 	Databases map[string]backupDatabase `json:"databases"`
-	Kept      []string                  `json:"kept"`
-	Free      int64                     `json:"free"`
+	// Keeps counts the dumps on the claim, and Kept names the first 50; a
+	// summary of an earlier version has no count.
+	Keeps int      `json:"keeps"`
+	Kept  []string `json:"kept"`
+	Free  int64    `json:"free"`
 	// Holds counts the dumps held back, and Held names the first of them,
 	// each with why: [dump, reason].
 	Holds int         `json:"holds"`
@@ -224,7 +227,7 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 		msg = fmt.Sprintf("%s wrote %s", latest.Name, b.LastDump)
 		if ok {
 			msg = fmt.Sprintf("%s: %d databases, %s; %d dumps kept, %s free", rep.Dump, len(rep.Databases),
-				bytesOf(rep.Bytes), len(rep.Kept), bytesOf(rep.Free))
+				bytesOf(rep.Bytes), max(rep.Keeps, len(rep.Kept)), bytesOf(rep.Free))
 			if rep.Holds > 0 {
 				msg += fmt.Sprintf("; %d of them held back from removal", rep.Holds)
 			}

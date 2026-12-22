@@ -134,10 +134,16 @@ backup:
   # it from a backup asked for with zaentrum.io/backup-request to its answer,
   # and while one runs.
   suspend: false
-  # true: a backup removes no dump. The operator sets it from a restore that
-  # failed until one succeeds, or pruning is resumed
-  # (zaentrum.io/backup-pruning-resume).
-  keepAll: false
+  # A restore that failed (files/postgres-backup.sh); the operator sets all three
+  # from status.backup.pruningHeld. Each is a time in UTC, in quotes, as
+  # "2026-10-04T09:12:00Z". keepBefore, when it failed: the dumps made before are
+  # not removed, and take no place in `retention`. Once a restore has succeeded,
+  # leave it and add restoredAt, when that was: they go 30 days later, once
+  # `retention` dumps were made since. To let go of them without a restore, move
+  # the time to keepLastBefore: the newest of them stays, the others go one a run.
+  keepBefore: ""
+  keepLastBefore: ""
+  restoredAt: ""
   # A dump's name, e.g. 2026-10-04T00-00-05Z: stop every client of the
   # database and restore it (templates/postgres-restore.yaml, a post-upgrade
   # hook). Upgrade again without it to start them. The operator does both for

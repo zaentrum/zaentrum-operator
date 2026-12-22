@@ -151,13 +151,16 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// what runs keeps running as it was — and the pass writes only the status:
 	// the Ready condition, on every pass; the controller's report, which names
 	// the operator that runs; the refusal of a restore asked for meanwhile
-	// (refusal.go); and, once the backup Job status.backup.running names has
-	// ended, that it no longer runs. Beside the status, it lets the backups'
-	// schedule move once nothing holds it (backuprequest.go).
+	// (refusal.go), which a restore that failed is taken in before, for what
+	// the backups hold back (backuphold.go); and, once the backup Job
+	// status.backup.running names has ended, that it no longer runs. Beside the
+	// status, it lets the backups' schedule move once nothing holds it
+	// (backuprequest.go).
 	if refused := refusals(&z); len(refused) > 0 {
 		z.Status.Controller = r.controllerWhileRefused(ctx, &z)
 		z.Status.Phase = "Error"
 		r.setReady(&z, metav1.ConditionFalse, reasonResourceRefused, refusedMessage(refused))
+		r.planPruningHold(ctx, &z)
 		r.answerRestoreWhileRefused(ctx, &z)
 		r.backupRunEndedWhileRefused(ctx, &z)
 		r.scheduleMovesWhileRefused(ctx, &z)
@@ -213,9 +216,9 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if runs == "" {
 		runs = decision.RenderTag
 	}
-	// Whether the backups remove nothing, as a restore failed, is read first:
-	// a new request answered below overwrites what says so (backuphold.go).
-	keepAll := r.planPruningHold(ctx, &z)
+	// What the backups hold back of a restore that failed is read first: a new
+	// request answered below overwrites what says so (backuphold.go).
+	backupHold := r.planPruningHold(ctx, &z)
 	restore := r.planRestore(ctx, &z, db.copying, runs)
 	restoreDump := restore.dump
 	if restoreDump != "" {
@@ -273,7 +276,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	vals.LibraryVolumes = libraryVolumes
 	vals.OpenShift = openShift
 	vals.BackupSuspend = backupAsk.hold
-	vals.BackupKeepAll = keepAll
+	vals.BackupHold = backupHold
 	vals.Version = target
 	if update.hold {
 		vals.Version = update.from

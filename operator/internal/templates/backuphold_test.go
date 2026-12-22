@@ -59,6 +59,7 @@ func (e *pgEnv) onClaim() []string {
 
 type prunedSummary struct {
 	Dump  string      `json:"dump"`
+	Keeps int         `json:"keeps"`
 	Kept  []string    `json:"kept"`
 	Holds int         `json:"holds"`
 	Held  [][2]string `json:"held"`
@@ -157,34 +158,168 @@ func TestTheBackupKeepsTheDumpBeforeAChangeOfVersion(t *testing.T) {
 	})
 }
 
-func TestTheBackupRemovesNothingAfterAFailedRestore(t *testing.T) {
-	e := newPgEnv(t)
-	e.writeRecord(aRecord)
-	one := e.dumpOn(ago(1*day), madeBy(thisUID, "v0.5.0"))
-	two := e.dumpOn(ago(2*day), madeBy(thisUID, "v0.5.0"))
-	s := e.pruneRun("1", map[string]string{"KEEP_ALL": "true"})
-	assert.Equal(t, []string{s.Dump, one, two}, e.onClaim())
-	assert.Zero(t, s.Holds)
-	assert.NotContains(t, e.stdout, "removed")
-
-	// A dump that cannot be written, as on a full claim: nothing makes room,
-	// and the reason says what is free. The run's own dump goes first, so that
-	// a run within the same second does not find its name taken.
-	require.NoError(t, os.RemoveAll(filepath.Join(e.claim, s.Dump)))
-	for keep, note := range map[string]bool{"true": true, "": false} {
-		assert.Equal(t, 1, e.run("postgres-backup.sh", map[string]string{"RETENTION": "1", "DATABASES": "no/where",
-			"PLATFORM_UID": thisUID, "KEEP_ALL": keep}))
-		if note {
-			assert.Regexp(t, `^cannot dump the database no/where; no dump is removed since a restore failed, and [0-9]+ bytes are free on the claim$`, e.termination)
-		} else {
-			assert.Equal(t, "cannot dump the database no/where", e.termination)
+// The dumps made before a restore that failed are held, and take no place among
+// the newest; those made after it are pruned as ever. Another's stays another's.
+func TestTheBackupHoldsWhatWasMadeBeforeAFailedRestore(t *testing.T) {
+	failed := time.Now().Add(-60 * time.Hour).UTC().Format(time.RFC3339)
+	claim := func(t *testing.T) (e *pgEnv, after, before []string, theirs string) {
+		e = newPgEnv(t)
+		e.writeRecord(aRecord)
+		for _, d := range []time.Duration{1 * day, 2 * day} {
+			after = append(after, e.dumpOn(ago(d), madeBy(thisUID, "v0.5.0")))
 		}
-		assert.Equal(t, []string{one, two}, e.onClaim(), "nothing was removed")
+		for _, d := range []time.Duration{3 * day, 4 * day, 5 * day} {
+			before = append(before, e.dumpOn(ago(d), madeBy(thisUID, "v0.5.0")))
+		}
+		theirs = e.dumpOn(ago(6*day), madeBy(otherUID, "v0.5.0"))
+		return
+	}
+	held := func(names ...string) (out [][2]string) {
+		for _, n := range names {
+			out = append(out, [2]string{n, "BeforeFailedRestore"})
+		}
+		return
 	}
 
-	s = e.pruneRun("1", nil)
-	assert.Equal(t, []string{s.Dump}, e.onClaim(), "without the hold they go")
-	assert.NotContains(t, e.termination, "held", "nothing to say of dumps held back")
+	t.Run("all of them", func(t *testing.T) {
+		e, after, before, theirs := claim(t)
+		s := e.pruneRun("2", map[string]string{"KEEP_BEFORE": failed})
+		assert.Equal(t, []string{s.Dump, after[0], before[0], before[1], before[2], theirs}, e.onClaim())
+		assert.Equal(t, append(held(before...), [2]string{theirs, "OtherInstallation"}), s.Held)
+	})
+
+	t.Run("let go of, the newest stays and the oldest goes", func(t *testing.T) {
+		e, after, before, theirs := claim(t)
+		s := e.pruneRun("2", map[string]string{"KEEP_LAST_BEFORE": failed})
+		assert.Equal(t, []string{s.Dump, after[0], before[0], before[1], theirs}, e.onClaim())
+		assert.Equal(t, append(held(before[:2]...), [2]string{theirs, "OtherInstallation"}), s.Held)
+	})
+
+	t.Run("a success less than 30 days ago lets none go", func(t *testing.T) {
+		e, _, before, _ := claim(t)
+		e.pruneRun("2", map[string]string{"KEEP_BEFORE": failed, "RESTORED_AT": time.Now().Add(-36 * time.Hour).UTC().Format(time.RFC3339)})
+		assert.Subset(t, e.onClaim(), before)
+	})
+
+	t.Run("nor does one from before the failure", func(t *testing.T) {
+		for _, key := range []string{"KEEP_BEFORE", "KEEP_LAST_BEFORE"} {
+			e, _, before, _ := claim(t)
+			e.pruneRun("1", map[string]string{key: failed, "RESTORED_AT": "2026-01-01T00:00:00Z"})
+			assert.Contains(t, e.onClaim(), before[0], key)
+		}
+	})
+
+	t.Run("a time that cannot be read holds every dump", func(t *testing.T) {
+		for _, env := range []map[string]string{{"KEEP_BEFORE": "yesterday"}, {"KEEP_LAST_BEFORE": "2026-10-04"}} {
+			e, _, _, _ := claim(t)
+			was := e.onClaim()
+			e.pruneRun("1", env)
+			assert.Subset(t, e.onClaim(), was)
+		}
+	})
+
+	t.Run("none, they go", func(t *testing.T) {
+		e, _, _, theirs := claim(t)
+		s := e.pruneRun("1", nil)
+		assert.Equal(t, []string{s.Dump, theirs}, e.onClaim())
+	})
+}
+
+// A run that fails while it writes says how much was free and how many dumps
+// are held back, whatever for, and removes none to make room. One that wrote
+// nothing yet says neither.
+func TestTheBackupThatFailsSaysWhatIsFreeAndHeld(t *testing.T) {
+	for reason, env := range map[string]map[string]string{
+		"OtherInstallation":   {"PLATFORM_UID": otherUID},
+		"UnknownMaker":        {"PLATFORM_UID": ""},
+		"BeforeFailedRestore": {"KEEP_BEFORE": "2099-01-01T00:00:00Z"},
+		"":                    nil,
+	} {
+		e := newPgEnv(t)
+		e.writeRecord(aRecord)
+		e.dumpOn(ago(1*day), madeBy(thisUID, "v0.5.0"))
+		e.dumpOn(ago(2*day), madeBy(thisUID, "v0.5.0"))
+		was := e.onClaim()
+		require.NoError(t, os.Remove(filepath.Join(e.bin, "pg_dump")))
+		e.tool("pg_dump", "echo 'pg_dump: error: could not write to output file: No space left on device' >&2; exit 1")
+		all := map[string]string{"RETENTION": "1", "RECORD_DIR": e.record, "PLATFORM_UID": thisUID}
+		for k, v := range env {
+			all[k] = v
+		}
+		require.Equal(t, 1, e.run("postgres-backup.sh", all))
+		held := map[bool]string{true: "2", false: "0"}[reason != ""]
+		assert.Regexp(t, `^cannot dump the database chino; [0-9]+ bytes were free on the claim, dumps held back from removal: `+held+`$`, e.termination, reason)
+		assert.Equal(t, was, e.onClaim(), "nothing was removed, and nothing is left")
+	}
+
+	// The first dump of all fails.
+	e := newPgEnv(t)
+	require.NoError(t, os.Remove(filepath.Join(e.bin, "pg_dump")))
+	e.tool("pg_dump", "exit 1")
+	require.Equal(t, 1, e.run("postgres-backup.sh", map[string]string{"RETENTION": "1"}))
+	assert.Regexp(t, `; [0-9]+ bytes were free on the claim, dumps held back from removal: 0$`, e.termination)
+
+	require.Equal(t, 1, e.run("postgres-backup.sh", map[string]string{"RETENTION": "none"}))
+	assert.Equal(t, "RETENTION is not a number of dumps to keep: 'none'", e.termination)
+}
+
+// The clock went back, so that the dumps there are newer than the run's own: it
+// stays, and what they hold back is as before.
+func TestTheBackupNeverRemovesWhatItWrote(t *testing.T) {
+	e := newPgEnv(t)
+	e.writeRecord(aRecord)
+	e.dumpOn(ago(-1*day), madeBy(thisUID, "v0.5.0"))
+	e.dumpOn(ago(-2*day), madeBy(thisUID, "v0.5.0"))
+	before := e.dumpOn(ago(1*day), madeBy(thisUID, "v0.5.0"))
+	s := e.pruneRun("2", map[string]string{"KEEP_LAST_BEFORE": time.Now().Add(12 * time.Hour).UTC().Format(time.RFC3339)})
+	assert.Contains(t, e.onClaim(), s.Dump)
+	assert.Contains(t, e.onClaim(), before, "the run's own is not the last made before the failure")
+	assert.Len(t, e.onClaim(), 4)
+}
+
+// A backup.json that cannot be read, or not to its end, says nothing of who made
+// the dump: the dump stays, and the run goes on.
+func TestTheBackupKeepsADumpItCannotReadTheMakerOf(t *testing.T) {
+	e := newPgEnv(t)
+	e.writeRecord(aRecord)
+	broken := e.dumpOn(ago(1*day), madeBy(thisUID, "v0.5.0"))
+	locked := e.dumpOn(ago(2*day), madeBy(thisUID, "v0.5.0"))
+	require.NoError(t, os.Chmod(filepath.Join(e.claim, locked, "backup.json"), 0))
+	folder := e.dumpOn(ago(3*day), "")
+	require.NoError(t, os.Mkdir(filepath.Join(e.claim, folder, "backup.json"), 0o700))
+	e.dumpOn(ago(4*day), madeBy(thisUID, "v0.5.0"))
+	// The disk gives an error after what it gave of the first; the tests may
+	// run as root, who can read the second.
+	head, err := exec.LookPath("head")
+	require.NoError(t, err)
+	e.tool("head", `case "$*" in *`+broken+`*|*`+locked+`*) `+head+` "$@" 2>/dev/null; echo "head: I/O error" >&2; exit 1 ;; esac; exec `+head+` "$@"`)
+	s := e.pruneRun("1", nil)
+	assert.Equal(t, []string{s.Dump, broken, locked, folder}, e.onClaim())
+	assert.Equal(t, [][2]string{{broken, "UnknownMaker"}, {locked, "UnknownMaker"}, {folder, "UnknownMaker"}}, s.Held)
+}
+
+// What is on the claim beside the dumps is none of the backup's.
+func TestTheBackupLeavesWhatIsNoDump(t *testing.T) {
+	e := newPgEnv(t)
+	e.writeRecord(aRecord)
+	for _, name := range []string{"my copies", "2020-10-04T00-00-05Z copy", "2020-10-04T00-00-05Z\n", "-rf", "*", "2020-10-04", ".hidden", "$(touch x)"} {
+		require.NoError(t, os.Mkdir(filepath.Join(e.claim, name), 0o700))
+	}
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(e.claim, "2020-01-01T00-00-00Z")))
+	require.NoError(t, os.WriteFile(filepath.Join(e.claim, "2020-01-02T00-00-00Z"), []byte("a file"), 0o600))
+	was := e.onClaim()
+	s := e.pruneRun("1", nil)
+	assert.Equal(t, append([]string{s.Dump}, was...), append([]string{s.Dump}, without(e.onClaim(), s.Dump)...))
+	assert.Equal(t, 1, s.Keeps)
+}
+
+func without(list []string, name string) (out []string) {
+	for _, l := range list {
+		if l != name {
+			out = append(out, l)
+		}
+	}
+	return
 }
 
 // Plain Helm has no uid: the dumps without backup.json are its own, as it makes
@@ -207,6 +342,13 @@ func TestTheBackupNamesTheFirstDumpsItHoldsBack(t *testing.T) {
 	s := e.pruneRun("1", nil)
 	assert.Equal(t, 30, s.Holds-1, "the run's own, made without a record, is one too")
 	assert.Len(t, s.Held, 25)
+	for i := range 30 {
+		e.dumpOn(ago(time.Duration(i+31)*time.Hour), "")
+	}
+	require.NoError(t, os.RemoveAll(filepath.Join(e.claim, s.Dump)))
+	s = e.pruneRun("1", nil)
+	assert.Equal(t, 61, s.Keeps, "all are counted")
+	assert.Len(t, s.Kept, 50, "and the first 50 named")
 	assert.Less(t, len(e.termination), 4096, "what the kubelet keeps of a termination message")
 }
 
@@ -236,8 +378,8 @@ func mustInt(t *testing.T, s string) int64 {
 	return n
 }
 
-// The CronJob tells the run whose platform it is, under the operator, and to
-// remove nothing while the operator says so.
+// The CronJob tells the run whose platform it is, under the operator, and what
+// to hold back of a restore that failed.
 func TestTheBackupCronJobNamesThePlatformAndTheHold(t *testing.T) {
 	env := func(v Values) map[string]string {
 		t.Helper()
@@ -263,9 +405,12 @@ func TestTheBackupCronJobNamesThePlatformAndTheHold(t *testing.T) {
 	v := NewValues(z)
 	got := env(v)
 	assert.Equal(t, string(z.UID), got["PLATFORM_UID"])
-	assert.NotContains(t, got, "KEEP_ALL")
-	v.BackupKeepAll = true
-	assert.Equal(t, "true", env(v)["KEEP_ALL"])
+	for _, name := range []string{"KEEP_BEFORE", "KEEP_LAST_BEFORE", "RESTORED_AT"} {
+		assert.NotContains(t, got, name)
+	}
+	v.BackupHold = BackupHold{KeepBefore: "2026-10-04T09:12:00Z", KeepLastBefore: "2026-10-05T09:12:00Z 2026-10-06T09:12:00Z", RestoredAt: "2026-10-07T09:12:00Z"}
+	got = env(v)
+	assert.Equal(t, v.BackupHold, BackupHold{KeepBefore: got["KEEP_BEFORE"], KeepLastBefore: got["KEEP_LAST_BEFORE"], RestoredAt: got["RESTORED_AT"]})
 
 	z.UID = ""
 	assert.NotContains(t, env(NewValues(z)), "PLATFORM_UID", "plain Helm has none")

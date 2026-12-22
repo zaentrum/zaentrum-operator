@@ -690,43 +690,132 @@ not to be removed, however old:
 |---|---|---|
 | `OtherInstallation` | names another platform's uid: a claim kept from an earlier install, or another's | until you delete it |
 | `UnknownMaker` | has no `backup.json` the run can read, or no uid in it: made before sets held one, or under plain Helm | until you delete it |
+| `BeforeFailedRestore` | is the platform's and was made before a restore that failed | below |
 | `BeforeVersionChange` | is the platform's newest before a change of the version that runs, an update or its undoing | 30 days from when it was made |
 
-Dumps of the first two kinds do not count towards `retention`. Plain Helm has no
-uid to tell by: there, the dumps without `backup.json` are its own, and one with
-a `backup.json` is held back.
+Dumps of the first three kinds take no place among the newest `retention`. The
+dump a run has just written is never removed by it. A `backup.json` that cannot
+be read fails no run. Plain Helm has no uid to tell by: there, the dumps without
+`backup.json` are its own, and one with a `backup.json` is held back.
 
-**After a restore that failed no dump is removed**, as the databases may be
-partly restored and what is dumped from then on may be worth nothing. It lasts
-until a restore succeeds, or until you say the databases are good as they are:
+What the last backup held, and since when a failed restore holds dumps:
 
 ```sh
-kubectl -n zaentrum get zaentrum zaentrum -o jsonpath='{.status.backup.pruningHeld.since}'; echo
-kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
-  zaentrum.io/backup-pruning-resume=2026-10-04T09:12:00Z   # that time
+kubectl -n zaentrum get zaentrum zaentrum \
+  -o jsonpath='{range .status.backup.held[*]}{.name}{"  "}{.reason}{"\n"}{end}'
+kubectl -n zaentrum get zaentrum zaentrum -o jsonpath='{.status.backup.pruningHeld}'; echo
 ```
-
-The time is that failure's: the annotation resumes nothing after a later one.
-Leave it on the Zaentrum, as without it a restore that still reads `Failed`
-holds again. An install whose last restore reads `Failed` when the operator
-gains this is held from then on. A claim that fills up meanwhile is not emptied
-to make room: the backup fails, and says how much is free. Grow the claim, or
-delete dumps you do not need.
 
 ```yaml
 status:
   backup:
     held:                            # the first 25, newest first
+    - { name: 2026-10-03T00-00-04Z, reason: BeforeFailedRestore }
     - { name: 2026-10-01T00-00-04Z, reason: BeforeVersionChange }
-    # pruningHeld:                   # while no dump is removed
-    #   since: 2026-10-04T09:12:00Z
-    #   restore: 2026-10-03T00-00-04Z
+    pruningHeld:                     # while a failed restore holds any
+      since: 2026-10-04T09:12:00Z    # when it failed
+      restore: 2026-10-03T00-00-04Z  # the request that failed
+      # firstSince: …                # the first of several failures with no success between
+      # resumed: true                # the annotation below was set
+      # restoredAt: …                # when a restore succeeded since
 ```
 
-The `Backup` condition counts the dumps held back, and says when none is
-removed. A new restore request, a refused one too, leaves the hold as it is.
-Under plain Helm nothing tracks a restore: set `backup.keepAll=true` to have no
-dump removed.
+The `Backup` condition counts all that are kept and all that are held back.
+
+**After a restore that failed** the databases may be partly restored, and what is
+dumped from then on may be worth nothing. So every dump made before the failure
+is held, and those made since are pruned to `retention` as ever.
+
+| then | the dumps made before the failure |
+|---|---|
+| nothing | stay |
+| a restore succeeds | stay 30 days more, and until `retention` dumps were made since |
+| the annotation below, the databases being good as they are | the newest stays, and the newest before `firstSince`, until a restore succeeds as above; the others beyond `retention` go one a backup, the oldest first |
+| another restore fails | stay, and those made between the two with them |
+| a restore request is refused | stay |
+
+```sh
+kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
+  zaentrum.io/backup-pruning-resume=2026-10-04T09:12:00Z   # status.backup.pruningHeld.since
+```
+
+The time is that failure's, in any zone's writing (`Z`, `+00:00`, `+02:00`): the
+annotation lets go of nothing after a later failure. The dump that stays, you can
+delete by hand (below).
+
+`since` is `status.backup.restore.finishedAt` of the restore that failed, so an
+install whose last restore already reads `Failed` when its operator gains this
+holds what it still has from before that time, and nothing else: the dumps made
+since are pruned as before. On a cluster whose CRD is older than the operator
+`pruningHeld` is not kept: the hold then lasts only while
+`status.backup.restore` says `Failed`.
+
+While the resource is refused (`ResourceRefused`) right after a restore failed,
+the schedule stands still until the resource is corrected: the CronJob cannot be
+told of the hold before.
+
+Under plain Helm nothing tracks a restore: set `backup.keepBefore` to when it
+failed (`--set-string backup.keepBefore=2026-10-04T09:12:00Z`), and add
+`backup.restoredAt` once one has succeeded; to let go of the dumps without one,
+move the time to `backup.keepLastBefore`. A `keepBefore` or `keepLastBefore`
+that is no such time holds every dump.
+
+**The size of the claim.** Nothing is removed to make room. A backup that cannot
+write fails, and says how many bytes were free and how many dumps are held back.
+Reckon with `retention` dumps, one for each change of version in 30 days, one
+being written, and after a restore that failed as many again as there were then:
+with the default 7 and an update every ten days, 11 at most, and 18 after a
+failure. Each restore that fails after the first adds those made since the one
+before.
+
+**Delete a dump by hand.** A pod with the claim, while no backup runs
+(`status.backup.running` is empty); on OpenShift without `runAsUser` and
+`fsGroup`, and with `claimName` as `spec.backup.claimName` has it:
+
+```sh
+kubectl -n zaentrum apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: backups-shell
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    fsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+  - name: shell
+    image: postgres:16-alpine
+    command: ["sleep", "3600"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: { drop: ["ALL"] }
+    volumeMounts:
+    - { name: backups, mountPath: /backups }
+  volumes:
+  - name: backups
+    persistentVolumeClaim: { claimName: backups }
+EOF
+kubectl -n zaentrum wait --for=condition=Ready pod/backups-shell --timeout=2m
+kubectl -n zaentrum exec backups-shell -- sh -c 'du -sh /backups/*; df -h /backups'
+kubectl -n zaentrum exec backups-shell -- rm -rf /backups/2026-10-01T00-00-04Z
+kubectl -n zaentrum delete pod backups-shell
+```
+
+Delete the pod before the next backup: the claim is `ReadWriteOnce`, and a backup
+on another node would wait for it.
+
+**Before you install an operator older than this**, the one of an earlier
+release to undo an update for instance, raise `retention` above the number of
+dumps on the claim: that operator prunes by count alone, and its first backup
+removes the dumps held back.
+
+```sh
+kubectl -n zaentrum patch zaentrum zaentrum --type merge -p '{"spec":{"backup":{"retention":60}}}'
+```
 
 **Time zone.** `timeZone` is a name of the time zone database, such as
 `Europe/Zurich` or `UTC`, written to the CronJob (`backup.timeZone` under plain
@@ -754,9 +843,9 @@ why in `status.backup.timeZoneRefused`. The CronJob then keeps the schedule and
 zone it has, a schedule changed at the same time included; where there is no
 CronJob yet, it is made with `schedule` and no zone. A name that the cluster's
 own database does not hold is refused the same way, with the cluster's words. A
-`schedule` that names a zone itself is one the cluster takes in no new CronJob:
-with none yet, the apply fails and the `Applied` condition says to name the zone
-in `timeZone`.
+`schedule` that names a zone itself is one a cluster takes in no new CronJob
+since Kubernetes 1.29: with none yet, the apply fails and the `Applied`
+condition says to name the zone in `timeZone`.
 
 CronJobs take a time zone since Kubernetes 1.25 by default, and for good since
 1.27, the oldest the operator's bundle installs on. A cluster without the field
@@ -1085,8 +1174,8 @@ The operator then:
    `Failed` (one database may already be restored, or all of them and Keycloak
    is not in step: the message says which; restore again) — and starts the
    clients again; after a success or a failure the realm Job runs again over
-   the restored realm. After a failure no dump is removed until a restore
-   succeeds, or you say so ("Dumps held back", above).
+   the restored realm. After a failure the dumps made before it are held back
+   ("After a restore that failed", above).
 
 `status.backup.restore` and the `Restore` condition say where it is; a
 refusal's cause is the condition's reason: `NewerVersion`,

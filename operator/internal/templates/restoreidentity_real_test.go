@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -354,6 +355,58 @@ func with(secrets map[string]map[string]string, secret string, values map[string
 	return out
 }
 
+// holdsDumps runs the backup over a claim with more dumps than the one the test
+// restores, in the image's own shell and with its own tools: which it removes
+// and which it holds back, around a restore that failed.
+func (i *realInstall) holdsDumps(backups string) {
+	i.t.Helper()
+	inVolume := func(script string) string {
+		i.t.Helper()
+		return mustDocker(i.t, "run", "--rm", "-v", backups+":/backups", "-w", "/backups", "postgres:16-alpine", "sh", "-ec", script)
+	}
+	var after, before []string
+	plant := ""
+	add := func(name, backupJSON string) string {
+		plant += "mkdir " + name + "; printf '%s' '" + backupJSON + "' > " + name + "/backup.json; "
+		return name
+	}
+	for d := 1; d <= 3; d++ {
+		after = append(after, add(ago(time.Duration(d)*day), madeBy(thisUID, "v0.5.0")))
+		before = append(before, add(ago(time.Duration(d+3)*day), madeBy(thisUID, "v0.5.0")))
+	}
+	theirs := add(ago(8*day), madeBy(otherUID, "v0.5.0"))
+	locked := add(ago(9*day), madeBy(thisUID, "v0.5.0"))
+	inVolume(plant + "chown -R 65532:65532 2*; chown 0:0 " + locked + "/backup.json; chmod 600 " + locked + "/backup.json")
+
+	run := func(key string) prunedSummary {
+		i.t.Helper()
+		pod := backupCron(i.t, i.objs).Spec.JobTemplate.Spec.Template.Spec
+		c := &pod.Containers[0]
+		var env []corev1.EnvVar
+		for _, e := range c.Env {
+			if e.Name != "RETENTION" && e.Name != "PLATFORM_UID" {
+				env = append(env, e)
+			}
+		}
+		c.Env = append(env, corev1.EnvVar{Name: "RETENTION", Value: "2"}, corev1.EnvVar{Name: "PLATFORM_UID", Value: thisUID},
+			corev1.EnvVar{Name: key, Value: time.Now().Add(-84 * time.Hour).UTC().Format(time.RFC3339)})
+		code, message := i.run(pod, BackupContainer)
+		require.Zero(i.t, code, message)
+		var s prunedSummary
+		require.NoError(i.t, json.Unmarshal([]byte(message), &s), message)
+		assert.ElementsMatch(i.t, strings.Fields(inVolume("ls")), s.Kept)
+		return s
+	}
+	s := run("KEEP_BEFORE")
+	assert.Subset(i.t, s.Kept, append([]string{s.Dump, theirs, locked, after[0], after[1]}, before...))
+	assert.NotContains(i.t, s.Kept, after[2])
+	assert.Contains(i.t, s.Held, [2]string{locked, "UnknownMaker"})
+	assert.Contains(i.t, s.Held, [2]string{before[2], "BeforeFailedRestore"})
+	s = run("KEEP_LAST_BEFORE")
+	assert.Subset(i.t, s.Kept, []string{s.Dump, theirs, locked, after[0], after[1], before[0], before[1]})
+	assert.NotContains(i.t, s.Kept, before[2])
+}
+
 // R.C13, against the real provider and the real Postgres: one install's set,
 // made by the chart's backup Job, is restored into another with other Secrets
 // by the chart's restore Job. Without the Job's second step the other
@@ -407,6 +460,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	code, _ = a.run(backupCron(t, a.objs).Spec.JobTemplate.Spec.Template.Spec, BackupContainer)
 	require.Zero(t, code)
 	set := mustDocker(t, "run", "--rm", "-v", backups+":/backups", "postgres:16-alpine", "ls", "/backups")
+	a.holdsDumps(backups)
 	a.stop()
 
 	// The set in another install, without the second step.

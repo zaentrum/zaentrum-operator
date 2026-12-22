@@ -197,7 +197,8 @@ the Docker volume the image declares for `/var/lib/rancher/k3s`:
 - `postgres-data` — the bundled Postgres: users and their watch state, the
   catalog, Keycloak's accounts and the portal's settings. A new install starts
   its Postgres on this claim (`spec.storage.postgres`);
-- `backups` — a dump of every database each night, the newest seven kept
+- `backups` — a dump of every database each night, the newest seven kept, and
+  longer those an undone update or a failed restore may need
   ([the operator's README](../../operator/README.md#backups-of-the-bundled-postgres-specbackup)).
   They are in the same Docker volume as the database, so they undo a mistake
   inside the platform, not the loss of the volume: copy them off the box too,

@@ -75,6 +75,18 @@ var KeptKinds = []schema.GroupKind{
 // read in, empty for none.
 type BackupSchedule struct{ Schedule, TimeZone string }
 
+// BackupHold is what the backups are told of a restore that failed, each a time
+// such as 2026-10-04T09:12:00Z, or empty (files/postgres-backup.sh).
+type BackupHold struct {
+	// KeepBefore holds every dump made before it: when the restore failed.
+	KeepBefore string
+	// KeepLastBefore is in its place once an admin let go of them: one such
+	// time or two, the newest dump before each of which is held.
+	KeepLastBefore string
+	// RestoredAt is when a restore succeeded after it.
+	RestoredAt string
+}
+
 // Values is the minimal render context the controller manipulates: the CR plus
 // the version to render (the controller overrides Version with the channel
 // decision's tag). Render() maps it onto the chart's values.yaml.
@@ -113,10 +125,9 @@ type Values struct {
 	// the schedule's run and the one asked for never write at once
 	// (backuprequest.go).
 	BackupSuspend bool
-	// BackupKeepAll has the backups remove no dump. The reconciler sets it
-	// from a restore that failed until one succeeds, or pruning is resumed
-	// (backuphold.go).
-	BackupKeepAll bool
+	// BackupHold is what the backups are told of a restore that failed, whose
+	// earlier dumps they hold back (backuphold.go).
+	BackupHold BackupHold
 	// BackupSchedule, when set, is the schedule and zone the backups' CronJob
 	// is given in place of spec.backup's: those it has already, while
 	// spec.backup.timeZone is refused (backupzone.go).
@@ -377,7 +388,10 @@ func (v Values) chartValues() map[string]interface{} {
 		"claimName": spec.Backup.ClaimName,
 		"restore":   v.RestoreDump,
 		"suspend":   v.BackupSuspend,
-		"keepAll":   v.BackupKeepAll,
+
+		"keepBefore":     v.BackupHold.KeepBefore,
+		"keepLastBefore": v.BackupHold.KeepLastBefore,
+		"restoredAt":     v.BackupHold.RestoredAt,
 	}
 	if s := v.BackupSchedule; s != nil {
 		backup["schedule"], backup["timeZone"] = s.Schedule, s.TimeZone

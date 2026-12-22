@@ -517,9 +517,9 @@ spec:
                       Retention is how many of the platform's own dumps are kept, newest first:
                       once a backup is complete, older ones beyond it are removed. A dump of
                       another platform's, or of nobody that can be told, is not removed, nor
-                      the newest before a change of version for 30 days; after a restore that
-                      failed none is (status.backup.held, status.backup.pruningHeld). Default
-                      7.
+                      one made before a restore that failed, nor the newest before a change of
+                      version for 30 days (status.backup.held, status.backup.pruningHeld).
+                      Default 7.
                     format: int32
                     minimum: 1
                     type: integer
@@ -1424,8 +1424,9 @@ spec:
                         reason:
                           description: |-
                             Reason is why: OtherInstallation (another platform made it),
-                            UnknownMaker (nothing says who did) or BeforeVersionChange (the newest
-                            made before a change of the version that runs, held for 30 days).
+                            UnknownMaker (nothing says who did), BeforeFailedRestore (made before a
+                            restore that failed) or BeforeVersionChange (the newest made before a
+                            change of the version that runs, held for 30 days).
                           type: string
                       required:
                       - name
@@ -1452,18 +1453,37 @@ spec:
                     type: string
                   pruningHeld:
                     description: |-
-                      PruningHeld says that backups remove no dump, as a restore failed, since
-                      when; empty while they do.
+                      PruningHeld says that a restore failed, and that the dumps made before it
+                      are held back for it; empty while none are.
                     properties:
+                      firstSince:
+                        description: |-
+                          FirstSince is when the first of several restores failed, where none
+                          succeeded in between.
+                        format: date-time
+                        type: string
                       restore:
                         description: |-
                           Restore is the zaentrum.io/restore-request value of the restore that
                           failed.
                         type: string
+                      restoredAt:
+                        description: |-
+                          RestoredAt is when a restore succeeded afterwards. What is held then
+                          stays for 30 days more, and until spec.backup.retention dumps were made
+                          since.
+                        format: date-time
+                        type: string
+                      resumed:
+                        description: |-
+                          Resumed says that the annotation ended the hold: the newest dump made
+                          before Since stays, and the newest before FirstSince, until a restore
+                          succeeds; the others beyond spec.backup.retention go one a backup.
+                        type: boolean
                       since:
                         description: |-
-                          Since is when the restore failed. The annotation
-                          zaentrum.io/backup-pruning-resume with this time ends the hold.
+                          Since is when the restore failed: every dump made before is held. The
+                          annotation zaentrum.io/backup-pruning-resume with this time ends that.
                         format: date-time
                         type: string
                     required:

@@ -130,8 +130,8 @@ func (p *backupZone) applyAgain(obj *unstructured.Unstructured, err error) bool 
 }
 
 // namedInSchedule words the cluster's refusal of a schedule that names a zone
-// itself (TZ=, CRON_TZ=), which it takes in no new CronJob; any other error
-// stays as it is.
+// itself (TZ=, CRON_TZ=), which it takes in no new CronJob since Kubernetes
+// 1.29; any other error stays as it is.
 func namedInSchedule(obj *unstructured.Unstructured, err error) error {
 	if obj.GetKind() != "CronJob" || obj.GetName() != templates.BackupCronJobName || !strings.Contains(err.Error(), "spec.schedule") {
 		return err
@@ -139,7 +139,7 @@ func namedInSchedule(obj *unstructured.Unstructured, err error) error {
 	if schedule, _, _ := unstructured.NestedString(obj.Object, "spec", "schedule"); !strings.Contains(schedule, "TZ=") {
 		return err
 	}
-	return fmt.Errorf("spec.backup.schedule names a zone itself (TZ=), which the cluster takes in no new CronJob: "+
+	return fmt.Errorf("spec.backup.schedule names a zone itself (TZ=), which a cluster takes in no new CronJob since Kubernetes 1.29: "+
 		"write the schedule without it and name the zone in spec.backup.timeZone: %w", err)
 }
 

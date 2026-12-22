@@ -113,15 +113,23 @@ spec:
                 - name: RECORD_DIR
                   value: /record
                 # Under the operator: the dumps another platform made, or
-                # nobody can tell, are not removed; nor is any after a restore
-                # that failed (files/postgres-backup.sh).
+                # nobody can tell, are not removed (files/postgres-backup.sh).
                 {{- with .Values.platform.uid }}
                 - name: PLATFORM_UID
                   value: {{ . | quote }}
                 {{- end }}
-                {{- if eq (toString .Values.backup.keepAll) "true" }}
-                - name: KEEP_ALL
-                  value: "true"
+                # A restore that failed: the dumps made before it are held.
+                {{- with .Values.backup.keepBefore }}
+                - name: KEEP_BEFORE
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- with .Values.backup.keepLastBefore }}
+                - name: KEEP_LAST_BEFORE
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- with .Values.backup.restoredAt }}
+                - name: RESTORED_AT
+                  value: {{ . | quote }}
                 {{- end }}
                 - name: HOME
                   value: /tmp
