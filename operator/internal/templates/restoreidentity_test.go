@@ -543,8 +543,8 @@ func TestRC13APersonsAccountIsNotTakenOver(t *testing.T) {
 		"whose password was changed": {func(u *idpUser) { u.PasswordDate = idpFirstStart + 9e8 }, "demo, whose password was changed"},
 		"whose password was changed five minutes after the first start": {
 			func(u *idpUser) { u.PasswordDate = idpFirstStart + 5*60_000 }, "demo, whose password was changed"},
-		"whose password is much older than the first start": {
-			func(u *idpUser) { u.PasswordDate = idpFirstStart - 11*60_000 }, "demo, whose password was changed"},
+		"whose password is more than a minute older than the first start": {
+			func(u *idpUser) { u.PasswordDate = idpFirstStart - 60_001 }, "demo, whose password was changed"},
 		"whose password has another label":  {func(u *idpUser) { u.PasswordDate, u.Label = idpFirstStart+9e8, "mine" }, "demo, whose password was changed"},
 		"whose password has no date at all": {func(u *idpUser) { u.PasswordDate = 0 }, "demo, whose password was changed"},
 	} {

@@ -79,7 +79,7 @@ temporary="^$prefix[0123456789abcdef]{16}\$"
 keeps="keeps the password of the set"
 # How long before the provider made its own admin a password of the import may
 # date from: both come from one start, seconds apart.
-first_start_ms=600000
+first_start_ms=60000
 
 tmp=$(mktemp -d)
 cfg=$tmp/kcadm.config
@@ -96,7 +96,7 @@ fail() {
 	ended=true
 	local reason=$*
 	if [ -n "$temp" ] && { [ -z "$temp_id" ] || ! kc delete "users/$temp_id" -r master; }; then
-		reason+="; the temporary admin $temp, whose password nobody holds, may be left in the realm master: the realm Job removes it"
+		reason+="; the temporary admin $temp, whose password nobody holds, may be left in the realm master: the realm Job removes it once it can sign in"
 	fi
 	stop
 	printf '%.3000s' "$reason" >"$termlog" 2>/dev/null || true

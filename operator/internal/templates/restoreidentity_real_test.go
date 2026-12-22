@@ -373,7 +373,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	a.keycloak()
 	// The import's passwords are older than the provider's own admin, which is
 	// made after it: what is newer, somebody chose.
-	assert.Equal(t, "2|t|t", a.sql(`SELECT count(*), bool_and(c.created_date <= m.start), bool_and(c.created_date > m.start - 600000)
+	assert.Equal(t, "2|t|t", a.sql(`SELECT count(*), bool_and(c.created_date <= m.start), bool_and(c.created_date > m.start - 60000)
 		FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id,
 		(SELECT min(u.created_timestamp) AS start FROM user_entity u JOIN realm r ON r.id = u.realm_id WHERE r.name = 'master') m
 		WHERE r.name = 'zaentrum' AND u.username IN ('admin', 'demo')`))
