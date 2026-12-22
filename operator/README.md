@@ -959,10 +959,37 @@ The operator then:
    superuser, whose password stays Secret `zaentrum-db`'s); recreates each
    database from its dump, stopping at the first error; and checks each holds
    the tables its dump lists;
-4. reads the result — `Succeeded`, `Refused` (nothing was changed) or
-   `Failed` (one database may already be restored: restore again) — and starts
-   the clients again; after a success the realm Job runs again over the
-   restored realm.
+4. with the bundled Keycloak, **brings it in step with this install's
+   Secrets**, in the same Job's second container
+   ([`files/restore-identity.sh`](platform/chart/files/restore-identity.sh)),
+   while the platform's Keycloak is still stopped. Keycloak's own recovery
+   (`kc.sh bootstrap-admin`) makes a temporary admin from the database's
+   credentials alone; with it, in a Keycloak on the pod's loopback,
+
+   | what | gets |
+   |---|---|
+   | Keycloak's own admin, in the realm `master` | the password of Secret `zaentrum-keycloak-admin`; it is made where the set has none of that username |
+   | the client `zaentrum-manager` | the secret of Secret `zaentrum-keycloak` |
+   | the self-test's account, `zaentrum-verify` | the password of Secret `zaentrum-verify` |
+   | the demo user, `demo`, while nobody has changed its password | the password of Secret `zaentrum-demo-user` |
+   | the first administrator, `admin`, while nobody has used the one-time password | the one-time password of Secret `zaentrum-keycloak-admin` |
+
+   and the temporary admin is removed. What is so already is not written.
+   Every other account keeps the password the set holds. An account that has
+   one of these names and is not the platform's is left as it is: an account
+   of the realm `master` that Keycloak did not mark as its own admin
+   (`is_temporary_admin`; an edit in Keycloak's console can take the mark away),
+   where this install's password does not sign in to it, fails the restore,
+   and the message says to name another username in Secret
+   `zaentrum-keycloak-admin`; for a `demo` or `zaentrum-verify` a person made,
+   and for a `demo` with another password, the message says that it was left.
+   Where the set's own admin has another username than this install's, it
+   keeps its password: remove it in Keycloak's console if nobody needs it;
+5. reads the result — `Succeeded`, `Refused` (nothing was changed) or
+   `Failed` (one database may already be restored, or all of them and Keycloak
+   is not in step: the message says which; restore again) — and starts the
+   clients again; after a success or a failure the realm Job runs again over
+   the restored realm.
 
 `status.backup.restore` and the `Restore` condition say where it is; a
 refusal's cause is the condition's reason: `NewerVersion`,
@@ -983,28 +1010,28 @@ again.
 
 **What a backup does not hold.**
 
-- *The platform's Secrets* — `zaentrum-db`, `zaentrum-keycloak` (the
-  `zaentrum-manager` client's secret, which the restored realm also holds),
-  `zaentrum-keycloak-admin` (the bootstrap admin, whose password the restored
-  master realm also holds), `zaentrum-demo-user`, `zaentrum-people` (the
-  `zaentrum-people` client's secret, which the realm Job sets again, and the
-  account deletion token) and `zaentrum-stream-signing`. The pass key,
-  `zaentrum-portal-pass`, needs no keeping: a new install signs with a new
-  one, and an addon reads its public half again.
-  Restoring into the install that made the dump needs
-  none of them; restoring into a new one — another cluster, a re-created
-  appliance — needs those it had. Keep them once, somewhere safe, as you would
-  the dumps, which hold the realm's password hashes and client secrets:
+- *The platform's Secrets* — `zaentrum-db`, `zaentrum-keycloak`,
+  `zaentrum-keycloak-admin`, `zaentrum-demo-user`, `zaentrum-people` and
+  `zaentrum-stream-signing`. A restore keeps those of the install it runs in,
+  and with the bundled Keycloak brings the restored realm in step with them
+  (above, and the realm Job for `zaentrum-people`). So restoring into a new
+  install — another cluster, a re-created appliance — doesn't lock its Jobs out
+  without the Secrets of the one that made the dump. The pass key,
+  `zaentrum-portal-pass`, needs no keeping either: a new install signs with a
+  new one, and an addon reads its public half again. To have the new install
+  keep the old one's Secrets all the same, keep them once, somewhere safe, as
+  you would the dumps, which hold the realm's password hashes and client
+  secrets:
 
   ```sh
   kubectl -n zaentrum get secret zaentrum-db zaentrum-keycloak zaentrum-keycloak-admin \
     zaentrum-demo-user zaentrum-people zaentrum-stream-signing -o yaml > zaentrum-secrets.yaml
   ```
 
-  Into a new install: create the namespace, apply them (drop `ownerReferences`,
-  `uid` and `resourceVersion` first) before the Zaentrum, so the operator finds
-  them and makes none; bring the claim with the dumps along
-  (`spec.backup.claimName`); once the platform is up, restore. With
+  Into a new install: create the namespace; to keep the Secrets, apply them
+  (drop `ownerReferences`, `uid` and `resourceVersion` first) before the
+  Zaentrum, so the operator finds them and makes none; bring the claim with the
+  dumps along (`spec.backup.claimName`); once the platform is up, restore. With
   `secrets.external` they are yours already.
 - *The media library.* It lives on the `media` volume: back that up as you
   back up your files. The packaged streams beside it are made again by the

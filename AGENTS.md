@@ -98,7 +98,14 @@ in `operator/platform/chart/values-demo.yaml`
   the people client, `VERIFY_PROFILE`, the password policy, the demo user, where the admin
   console signs in) and `verify-account.sh` are checked as rendered into their Jobs and
   never run.
-- A real Keycloak behind the realm Job's steps: the steps that run in the tests run against
+- A restore into another install outside `ci.yml`'s `restore-identity` job. There
+  `TestRC13AgainstARealProvider` (`internal/templates`) runs the chart's own backup, restore,
+  realm and self-test account containers against the bundled Keycloak and Postgres with
+  Docker; elsewhere it is skipped unless `ZAENTRUM_TEST_CONTAINERS=1`, and
+  `restore-identity.sh` runs whole against stand-ins for `kc.sh` and `kcadm`. No Job runs
+  in a cluster there, nor any of the platform's own services over the restored databases.
+- A real Keycloak behind the realm Job's steps, but for that job, where the script runs with
+  the chart's defaults and no mail: the steps that run in the tests run against
   a stand-in kcadm, whose answers for a realm's clients, mappers and user profile are in
   the form the script reads, not measured. That Keycloak gives the rights' claims their
   types, and that a renewed token keeps the sign-in's `auth_time`, is unchecked. So is
