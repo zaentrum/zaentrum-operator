@@ -709,15 +709,16 @@ kubectl -n zaentrum get zaentrum zaentrum -o jsonpath='{.status.backup.pruningHe
 ```yaml
 status:
   backup:
-    held:                            # the first 25, newest first
+    held:                            # the first 25, newest first, and one for a failed restore
     - { name: 2026-10-03T00-00-04Z, reason: BeforeFailedRestore }
     - { name: 2026-10-01T00-00-04Z, reason: BeforeVersionChange }
     pruningHeld:                     # while a failed restore holds any
-      since: 2026-10-04T09:12:00Z    # when it failed
+      since: 2026-10-04T09:12:00Z    # when it started
       restore: 2026-10-03T00-00-04Z  # the request that failed
-      # firstSince: …                # the first of several failures with no success between
+      # firstSince: …                # the first of several failures with no good restore between
       # resumed: true                # the annotation below was set
-      # restoredAt: …                # when a restore succeeded since
+      # resumedSince: …              # the first failure after an earlier annotation
+      # restoredAt: …                # when a dump from before the first failure was restored
 ```
 
 The `Backup` condition counts all that are kept and all that are held back.
@@ -729,10 +730,15 @@ is held, and those made since are pruned to `retention` as ever.
 | then | the dumps made before the failure |
 |---|---|
 | nothing | stay |
-| a restore succeeds | stay 30 days more, and until `retention` dumps were made since |
-| the annotation below, the databases being good as they are | the newest stays, and the newest before `firstSince`, until a restore succeeds as above; the others beyond `retention` go one a backup, the oldest first |
+| a restore of one of them succeeds: of a dump made before `since`, or before `firstSince` where there is one | stay 30 days more, and until `retention` dumps were made since |
+| a restore of a dump made after that succeeds | stay: that dump may be worth nothing. One made after such a good restore is as good as it |
+| the annotation below, the databases being good as they are | the newest stays, and the newest before `firstSince` and before `resumedSince`, until a good restore as above; the others beyond `retention` go one a backup, the oldest first |
 | another restore fails | stay, and those made between the two with them |
 | a restore request is refused | stay |
+
+So restore a dump made before `since`, not the newest there is. A dump of an
+earlier failure's half-restored databases that is still on the claim counts as
+one made before: the operator tells them by their time alone.
 
 ```sh
 kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
@@ -741,32 +747,37 @@ kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
 
 The time is that failure's, in any zone's writing (`Z`, `+00:00`, `+02:00`): the
 annotation lets go of nothing after a later failure. The dump that stays, you can
-delete by hand (below).
+delete by hand (below). On a claim that is full the annotation frees nothing
+until a backup succeeds: dumps are removed only after one.
 
-`since` is `status.backup.restore.finishedAt` of the restore that failed, so an
+`since` is `status.backup.restore.startedAt` of the restore that failed, so an
 install whose last restore already reads `Failed` when its operator gains this
 holds what it still has from before that time, and nothing else: the dumps made
 since are pruned as before. On a cluster whose CRD is older than the operator
 `pruningHeld` is not kept: the hold then lasts only while
-`status.backup.restore` says `Failed`.
+`status.backup.restore` says `Failed`. There, any restore request answered after
+the failure, a refused one or one that succeeds, ends the hold at once, and the
+next backup removes the held dumps beyond `retention`: apply the CRD of the
+operator's version first.
 
 While the resource is refused (`ResourceRefused`) right after a restore failed,
 the schedule stands still until the resource is corrected: the CronJob cannot be
 told of the hold before.
 
-Under plain Helm nothing tracks a restore: set `backup.keepBefore` to when it
-failed (`--set-string backup.keepBefore=2026-10-04T09:12:00Z`), and add
-`backup.restoredAt` once one has succeeded; to let go of the dumps without one,
-move the time to `backup.keepLastBefore`. A `keepBefore` or `keepLastBefore`
-that is no such time holds every dump.
+Under plain Helm nothing tracks a restore: set `backup.keepBefore` to when the
+one that failed started (`--set-string backup.keepBefore=2026-10-04T09:12:00Z`),
+and add `backup.restoredAt` once one of a dump made before has succeeded; to let
+go of the dumps without one, move the time to `backup.keepLastBefore`. A
+`keepBefore` or `keepLastBefore` that is no such time holds every dump.
 
 **The size of the claim.** Nothing is removed to make room. A backup that cannot
 write fails, and says how many bytes were free and how many dumps are held back.
-Reckon with `retention` dumps, one for each change of version in 30 days, one
-being written, and after a restore that failed as many again as there were then:
-with the default 7 and an update every ten days, 11 at most, and 18 after a
-failure. Each restore that fails after the first adds those made since the one
-before.
+Reckon with `retention` dumps, one for each change of version in 30 days, and one
+being written: with the default 7 and an update every ten days, 7 + 3 + 1 = 11. A
+restore that failed holds all there were then: 10 more, 21. Each restore that
+fails after it adds those made since the one before, and with less than 30 days
+between a good restore and the next failure none of them goes: they add up until
+the last hold has run out, or you set the annotation.
 
 **Delete a dump by hand.** A pod with the claim, while no backup runs
 (`status.backup.running` is empty); on OpenShift without `runAsUser` and

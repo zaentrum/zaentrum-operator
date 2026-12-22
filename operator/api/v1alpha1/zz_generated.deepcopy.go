@@ -663,6 +663,10 @@ func (in *PruningHold) DeepCopyInto(out *PruningHold) {
 		in, out := &in.FirstSince, &out.FirstSince
 		*out = (*in).DeepCopy()
 	}
+	if in.ResumedSince != nil {
+		in, out := &in.ResumedSince, &out.ResumedSince
+		*out = (*in).DeepCopy()
+	}
 	if in.RestoredAt != nil {
 		in, out := &in.RestoredAt, &out.RestoredAt
 		*out = (*in).DeepCopy()

@@ -202,6 +202,25 @@ func TestTheBackupHoldsWhatWasMadeBeforeAFailedRestore(t *testing.T) {
 		assert.Equal(t, append(held(before[0]), [2]string{theirs, "OtherInstallation"}), s.Held, "%s is the fourth of the newest", before[1])
 	})
 
+	t.Run("let go of after two failures, those between go one a run", func(t *testing.T) {
+		e, after, before, theirs := claim(t)
+		first := time.Now().Add(-132 * time.Hour).UTC().Format(time.RFC3339) // before all of them
+		e.pruneRun("1", map[string]string{"KEEP_LAST_BEFORE": first + " " + failed})
+		assert.NotContains(t, e.onClaim(), after[0])
+		assert.Equal(t, []string{before[0], before[1], theirs}, e.onClaim()[1:])
+	})
+
+	t.Run("one made in the very second counts as before", func(t *testing.T) {
+		for _, key := range []string{"KEEP_BEFORE", "KEEP_LAST_BEFORE"} {
+			e, _, before, _ := claim(t)
+			at, err := time.Parse("2006-01-02T15-04-05Z", before[0])
+			require.NoError(t, err)
+			require.NoError(t, os.RemoveAll(filepath.Join(e.claim, before[2])))
+			e.pruneRun("1", map[string]string{key: at.Format(time.RFC3339)})
+			assert.Contains(t, e.onClaim(), before[0], key)
+		}
+	})
+
 	t.Run("a success less than 30 days ago lets none go", func(t *testing.T) {
 		e, _, before, _ := claim(t)
 		e.pruneRun("2", map[string]string{"KEEP_BEFORE": failed, "RESTORED_AT": time.Now().Add(-36 * time.Hour).UTC().Format(time.RFC3339)})
@@ -340,7 +359,9 @@ func TestTheBackupUnderPlainHelmKeepsWhatAnOperatorMade(t *testing.T) {
 	assert.Equal(t, [][2]string{{recorded, "UnknownMaker"}}, s.Held)
 }
 
-// The first 25 dumps held back are named, and all are counted.
+// The first 25 dumps held back are named, and all are counted. One held for a
+// failed restore is named whatever else is: the operator ends the hold once
+// none is.
 func TestTheBackupNamesTheFirstDumpsItHoldsBack(t *testing.T) {
 	e := newPgEnv(t)
 	for i := range 30 {
@@ -357,6 +378,14 @@ func TestTheBackupNamesTheFirstDumpsItHoldsBack(t *testing.T) {
 	assert.Equal(t, 61, s.Keeps, "all are counted")
 	assert.Len(t, s.Kept, 50, "and the first 50 named")
 	assert.Less(t, len(e.termination), 4096, "what the kubelet keeps of a termination message")
+
+	e.writeRecord(aRecord)
+	ours := e.dumpOn(ago(3*day), madeBy(thisUID, "v0.5.0"))
+	e.dumpOn(ago(4*day), madeBy(thisUID, "v0.5.0"))
+	s = e.pruneRun("1", map[string]string{"KEEP_BEFORE": time.Now().Add(-60 * time.Hour).UTC().Format(time.RFC3339)})
+	require.Len(t, s.Held, 26)
+	assert.Equal(t, [2]string{ours, "BeforeFailedRestore"}, s.Held[25])
+	assert.Less(t, len(e.termination), 4096)
 }
 
 // A dump's age is reckoned from its name by the script itself: the same as

@@ -326,7 +326,7 @@ type BackupSpec struct {
 // failed, without another restore: its value is
 // status.backup.pruningHeld.since, so that it lets go of that failure's hold
 // and of no later one. The newest of them stays all the same, until a restore
-// succeeds.
+// of one of them succeeds.
 const BackupPruningResumeAnnotation = "zaentrum.io/backup-pruning-resume"
 
 // BackupRequestAnnotation asks for one backup now: a value status.backup.request
@@ -1121,7 +1121,8 @@ type BackupStatus struct {
 	Dumps []string `json:"dumps,omitempty"`
 
 	// Held are the dumps the latest backup that succeeded held back from
-	// removal, newest first, and why: 25 at most.
+	// removal, newest first, and why: the first 25, and one BeforeFailedRestore
+	// where there is one and none of these is.
 	// +optional
 	Held []HeldDump `json:"held,omitempty"`
 
@@ -1185,8 +1186,9 @@ type HeldDump struct {
 
 // PruningHold says which dumps a restore that failed holds back.
 type PruningHold struct {
-	// Since is when the restore failed: every dump made before is held. The
-	// annotation zaentrum.io/backup-pruning-resume with this time ends that.
+	// Since is when the restore that failed started: every dump made before is
+	// held. The annotation zaentrum.io/backup-pruning-resume with this time ends
+	// that.
 	Since metav1.Time `json:"since"`
 
 	// Restore is the zaentrum.io/restore-request value of the restore that
@@ -1194,20 +1196,26 @@ type PruningHold struct {
 	// +optional
 	Restore string `json:"restore,omitempty"`
 
-	// FirstSince is when the first of several restores failed, where none
-	// succeeded in between.
+	// FirstSince is that of the first of several restores that failed, where
+	// none of a dump made before it succeeded in between.
 	// +optional
 	FirstSince *metav1.Time `json:"firstSince,omitempty"`
 
 	// Resumed says that the annotation ended the hold: the newest dump made
-	// before Since stays, and the newest before FirstSince, until a restore
-	// succeeds; the others beyond spec.backup.retention go one a backup.
+	// before each of Since, FirstSince and ResumedSince stays, until such a
+	// restore succeeds; the others beyond spec.backup.retention go one a backup.
 	// +optional
 	Resumed bool `json:"resumed,omitempty"`
 
-	// RestoredAt is when a restore succeeded afterwards. What is held then
-	// stays for 30 days more, and until spec.backup.retention dumps were made
-	// since.
+	// ResumedSince is that of the first restore that failed after the
+	// annotation had ended a hold before this one.
+	// +optional
+	ResumedSince *metav1.Time `json:"resumedSince,omitempty"`
+
+	// RestoredAt is when a restore of a dump made before the first failure
+	// succeeded. What is held then stays for 30 days more, and until
+	// spec.backup.retention dumps were made since. A later restore of a dump made
+	// between the two takes it back.
 	// +optional
 	RestoredAt *metav1.Time `json:"restoredAt,omitempty"`
 }

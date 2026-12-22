@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,15 +27,19 @@ import (
 //	failed     every dump made before is held, and takes no place among the
 //	           newest spec.backup.retention
 //	resumed    zaentrum.io/backup-pruning-resume holds the time of the failure:
-//	           the newest dump made before it is held, and the one before the
-//	           first failure since a restore succeeded; the others go one a
-//	           run
-//	restored   a restore succeeded after it: what was held stays for 30 days
-//	           more, and until retention dumps were made since
+//	           the newest dump made before it is held, the newest before the
+//	           first failure since the databases were good, and the newest
+//	           before the first since the annotation was last set; the others
+//	           go one a run
+//	restored   a restore of a dump made before that first failure succeeded:
+//	           what was held stays for 30 days more, and until retention dumps
+//	           were made since. A restore of a dump made after the failure
+//	           succeeds with what may be worth nothing, and lets nothing go
 //
-// All its times are those status.backup.restore holds of the restore. The
-// schedule stands still from before a restore starts until the pass after the
-// one that wrote them, so no dump is made between the failure and its time.
+// All its times are those status.backup.restore holds of the restore; a failure's
+// is when the restore started. The schedule stands still from then until the
+// pass after the one that read its end, so whatever is dumped later, by a clock
+// a little behind the operator's too, was made after the failure.
 
 // failedRestoreHold is how long what a failed restore holds stays once a
 // restore succeeded, as files/postgres-backup.sh has it.
@@ -53,28 +58,31 @@ func (r *ZaentrumReconciler) planPruningHold(ctx context.Context, z *zaentrumv1a
 		return templates.BackupHold{}
 	}
 	h := b.PruningHeld
-	if rs := b.Restore; rs != nil && rs.FinishedAt != nil {
+	if rs := b.Restore; rs != nil && rs.StartedAt != nil && rs.FinishedAt != nil {
 		switch {
-		case rs.Result == zaentrumv1alpha1.RestoreFailed && (h == nil || !sameSecond(h.Since, *rs.FinishedAt)):
-			next := &zaentrumv1alpha1.PruningHold{Since: *rs.FinishedAt, Restore: rs.Request}
-			if h != nil && !madeSinceRestored(b, h) {
+		case rs.Result == zaentrumv1alpha1.RestoreFailed && (h == nil || !sameSecond(h.Since, *rs.StartedAt)):
+			next := &zaentrumv1alpha1.PruningHold{Since: *rs.StartedAt, Restore: rs.Request}
+			if h != nil && !madeAfter(b.LastDump, h.RestoredAt) {
 				// The dumps made between the two may be of databases partly
 				// restored: the last good one may be from before the first.
-				next.FirstSince = h.FirstSince
+				next.FirstSince, next.ResumedSince = h.FirstSince, h.ResumedSince
 				if next.FirstSince == nil {
 					next.FirstSince = h.Since.DeepCopy()
 				}
+				if h.Resumed {
+					next.ResumedSince = rs.StartedAt.DeepCopy()
+				}
 			}
 			h = next
-		case rs.Result == zaentrumv1alpha1.RestoreSucceeded && h != nil && h.RestoredAt == nil:
-			h.RestoredAt = rs.FinishedAt.DeepCopy()
+		case rs.Result == zaentrumv1alpha1.RestoreSucceeded && h != nil:
+			restored(h, rs)
 		}
 	}
 	if h != nil && !h.Resumed && resumes(z, h) {
 		h.Resumed = true
 		log.FromContext(ctx).Info("backups: the dumps made before the failed restore are let go of, as asked for", "since", stamp(h.Since.Time))
 	}
-	if h != nil && r.holdOver(b, h) {
+	if h != nil && heldNone(b, h.RestoredAt) {
 		h = nil
 	}
 	b.PruningHeld = h
@@ -83,10 +91,13 @@ func (r *ZaentrumReconciler) planPruningHold(ctx context.Context, z *zaentrumv1a
 	}
 	var hold templates.BackupHold
 	if h.Resumed {
-		hold.KeepLastBefore = stamp(h.Since.Time)
-		if h.FirstSince != nil {
-			hold.KeepLastBefore = stamp(h.FirstSince.Time) + " " + hold.KeepLastBefore
+		var times []string
+		for _, at := range []*metav1.Time{h.FirstSince, h.ResumedSince, &h.Since} {
+			if at != nil {
+				times = append(times, stamp(at.Time))
+			}
 		}
+		hold.KeepLastBefore = strings.Join(slices.Compact(times), " ")
 	} else {
 		hold.KeepBefore = stamp(h.Since.Time)
 	}
@@ -96,11 +107,33 @@ func (r *ZaentrumReconciler) planPruningHold(ctx context.Context, z *zaentrumv1a
 	return hold
 }
 
-// madeSinceRestored says whether a dump was made of the databases a restore
-// that succeeded after the hold's failure left.
-func madeSinceRestored(b *zaentrumv1alpha1.BackupStatus, h *zaentrumv1alpha1.PruningHold) bool {
-	made, err := time.Parse(dumpNameLayout, b.LastDump)
-	return err == nil && h.RestoredAt != nil && made.After(h.RestoredAt.Time)
+// restored takes a restore that succeeded into the hold. Only one of a dump made
+// before the first failure left databases known to be good, and starts the 30
+// days; one of a dump made after that failure, and before such a success, takes
+// it back, as does one of a dump whose time nobody can tell.
+func restored(h *zaentrumv1alpha1.PruningHold, rs *zaentrumv1alpha1.RestoreStatus) {
+	first := h.Since
+	if h.FirstSince != nil {
+		first = *h.FirstSince
+	}
+	dump, _, _ := strings.Cut(rs.Request, "#")
+	made, err := time.Parse(dumpNameLayout, dump)
+	switch {
+	case err == nil && made.Before(first.Time):
+		// One earlier than the failure, by a clock set back, says nothing of
+		// when: the next one does.
+		if h.RestoredAt == nil && !rs.FinishedAt.Before(&h.Since) {
+			h.RestoredAt = rs.FinishedAt.DeepCopy()
+		}
+	case !madeAfter(dump, h.RestoredAt):
+		h.RestoredAt = nil
+	}
+}
+
+// madeAfter says whether the dump of that name was made after at.
+func madeAfter(dump string, at *metav1.Time) bool {
+	made, err := time.Parse(dumpNameLayout, dump)
+	return err == nil && at != nil && made.After(at.Time)
 }
 
 func sameSecond(a, b metav1.Time) bool { return stamp(a.Time) == stamp(b.Time) }
@@ -112,46 +145,30 @@ func resumes(z *zaentrumv1alpha1.Zaentrum, h *zaentrumv1alpha1.PruningHold) bool
 	return err == nil && at.Equal(h.Since.Truncate(time.Second))
 }
 
-// holdOver says whether nothing is held any more of a failure a restore
-// succeeded after: the 30 days are over, and a dump made since was the work of
-// a run that held none for it. The run decides, not this: until one has, its
-// CronJob goes on being told of the hold.
-func (r *ZaentrumReconciler) holdOver(b *zaentrumv1alpha1.BackupStatus, h *zaentrumv1alpha1.PruningHold) bool {
-	if h.RestoredAt == nil || len(b.Held) >= maxHeldDumps {
-		return false
-	}
-	until := h.RestoredAt.Add(failedRestoreHold)
-	made, err := time.Parse(dumpNameLayout, b.LastDump)
-	if err != nil || made.Before(until) || r.now().Time.Before(until) {
-		return false
-	}
-	for _, d := range b.Held {
-		if d.Reason == reasonBeforeFailedRestore {
-			return false
-		}
-	}
-	return true
+// heldNone says whether the last backup was made after at and held nothing for a
+// failed restore. The run decides what is held, not this, and names one of those
+// it held so whatever else it holds.
+func heldNone(b *zaentrumv1alpha1.BackupStatus, at *metav1.Time) bool {
+	return madeAfter(b.LastDump, at) && !slices.ContainsFunc(b.Held, func(d zaentrumv1alpha1.HeldDump) bool {
+		return d.Reason == reasonBeforeFailedRestore
+	})
 }
 
-const (
-	// maxHeldDumps is how many dumps held back a run names.
-	maxHeldDumps = 25
-	// dumpNameLayout is a dump's name: when it began, in UTC.
-	dumpNameLayout = "2006-01-02T15-04-05Z"
-)
+// dumpNameLayout is a dump's name: when it began, in UTC.
+const dumpNameLayout = "2006-01-02T15-04-05Z"
 
 // pruningEnding is what the Backup condition's sentence ends with while the
 // dumps made before a failed restore are held, or "".
 func pruningEnding(b *zaentrumv1alpha1.BackupStatus) string {
 	h := b.PruningHeld
 	switch {
-	case h == nil || h.Resumed:
+	case h == nil || h.Resumed || heldNone(b, &h.Since):
 		return ""
 	case h.RestoredAt != nil:
 		return "; the dumps made before the restore of " + clip(h.Restore, 64) + " failed are kept until " +
 			stamp(h.RestoredAt.Add(failedRestoreHold)) + " at least, as a restore has succeeded since"
 	}
-	return "; the dumps made before the restore of " + clip(h.Restore, 64) + " failed are kept: until 30 days after a restore succeeds, or " +
+	return "; the dumps made before the restore of " + clip(h.Restore, 64) + " failed are kept: until 30 days after a restore of one of them succeeds, or " +
 		zaentrumv1alpha1.BackupPruningResumeAnnotation + " is set to " + stamp(h.Since.Time)
 }
 

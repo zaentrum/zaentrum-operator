@@ -62,12 +62,14 @@
 #   RECORD_DIR                   the ConfigMap zaentrum-backup: platform,
 #                                resource, secrets, addons
 #   PLATFORM_UID                 the platform's uid, under the operator
-#   KEEP_BEFORE                  when a restore failed, 2026-10-04T09:12:00Z:
-#                                the dumps made before are held
+#   KEEP_BEFORE                  when a restore that failed started,
+#                                2026-10-04T09:12:00Z: the dumps made before
+#                                are held
 #   KEEP_LAST_BEFORE             in its place, once an admin let go of them:
 #                                such times, with blanks between: the newest
 #                                before each is held
-#   RESTORED_AT                  when a restore succeeded after those
+#   RESTORED_AT                  when a restore of a dump made before the first
+#                                of those succeeded
 set -Eeuo pipefail
 
 termlog=${TERMINATION_LOG:-/dev/termination-log}
@@ -336,18 +338,21 @@ for d in ${gone[@]+"${gone[@]}"}; do
 	rm -rf "${dir:?}/$d"
 	say "removed $d, older than the newest $RETENTION"
 done
-kept_json="" held_json="" named=0
+kept_json="" held_json="" named=0 said_failed=""
 for i in "${!kept[@]}"; do
 	[ "$i" -ge 50 ] || kept_json+="${kept_json:+,}$(js "${kept[$i]}")"
 	[ -n "${whys[$i]}" ] || continue
 	named=$((named + 1))
-	[ "$named" -gt 25 ] || held_json+="${held_json:+,}[$(js "${kept[$i]}"),\"${whys[$i]}\"]"
+	if [ "$named" -le 25 ] || { [ -z "$said_failed" ] && [ "${whys[$i]}" = BeforeFailedRestore ]; }; then
+		held_json+="${held_json:+,}[$(js "${kept[$i]}"),\"${whys[$i]}\"]"
+		[ "${whys[$i]}" != BeforeFailedRestore ] || said_failed=true
+	fi
 	say "${kept[$i]} is held back: ${whys[$i]}"
 done
 
 free=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
-# The first 50 kept and the first 25 held back are named; keeps and holds count
-# them all.
+# The first 50 kept and the first 25 held back are named, and one held for a
+# failed restore where none of these is; keeps and holds count them all.
 [ "$holds" -eq 0 ] || held_json=",\"holds\":$holds,\"held\":[$held_json]"
 summary="{\"v\":1,\"dump\":$(js "$name"),\"bytes\":$((bytes * 1024)),\"databases\":{$dbs_json},\"keeps\":${#kept[@]},\"kept\":[$kept_json],\"free\":$((free * 1024))$held_json}"
 say "$summary"

@@ -78,12 +78,13 @@ type BackupSchedule struct{ Schedule, TimeZone string }
 // BackupHold is what the backups are told of a restore that failed, each a time
 // such as 2026-10-04T09:12:00Z, or empty (files/postgres-backup.sh).
 type BackupHold struct {
-	// KeepBefore holds every dump made before it: when the restore failed.
+	// KeepBefore holds every dump made before it: when the restore that failed
+	// started.
 	KeepBefore string
-	// KeepLastBefore is in its place once an admin let go of them: one such
-	// time or two, the newest dump before each of which is held.
+	// KeepLastBefore is in its place once an admin let go of them: up to three
+	// such times, the newest dump before each of which is held.
 	KeepLastBefore string
-	// RestoredAt is when a restore succeeded after it.
+	// RestoredAt is when a restore of a dump made before the first succeeded.
 	RestoredAt string
 }
 

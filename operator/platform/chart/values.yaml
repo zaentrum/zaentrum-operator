@@ -136,11 +136,12 @@ backup:
   suspend: false
   # A restore that failed (files/postgres-backup.sh); the operator sets all three
   # from status.backup.pruningHeld. Each is a time in UTC, in quotes, as
-  # "2026-10-04T09:12:00Z". keepBefore, when it failed: the dumps made before are
-  # not removed, and take no place in `retention`. Once a restore has succeeded,
-  # leave it and add restoredAt, when that was: they go 30 days later, once
-  # `retention` dumps were made since. To let go of them without a restore, move
-  # the time to keepLastBefore: the newest of them stays, the others go one a run.
+  # "2026-10-04T09:12:00Z". keepBefore, when it started: the dumps made before are
+  # not removed, and take no place in `retention`. Once a restore of one of them
+  # has succeeded, leave it and add restoredAt, when that was: they go 30 days
+  # later, once `retention` dumps were made since. To let go of them without a
+  # restore, move the time to keepLastBefore: the newest of them stays, the
+  # others go one a run.
   keepBefore: ""
   keepLastBefore: ""
   restoredAt: ""

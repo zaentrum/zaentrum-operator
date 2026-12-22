@@ -45,12 +45,13 @@ func (e *platformEnv) backupStatusSet(change func(b *zaentrumv1alpha1.BackupStat
 }
 
 // restoreEnded has status.backup.restore say that the restore asked for with
-// request ended as result at the env's time, as stepRestore writes it.
+// request started at the env's time and ended as result ten minutes later, as
+// stepRestore writes it.
 func (e *platformEnv) restoreEnded(request string, result zaentrumv1alpha1.RestoreResult) {
 	e.t.Helper()
-	now := metav1.NewTime(e.clock)
+	started, finished := metav1.NewTime(e.clock), metav1.NewTime(e.clock.Add(tenMinutes))
 	e.backupStatusSet(func(b *zaentrumv1alpha1.BackupStatus) {
-		b.Restore = &zaentrumv1alpha1.RestoreStatus{Request: request, Result: result, StartedAt: &now, FinishedAt: &now}
+		b.Restore = &zaentrumv1alpha1.RestoreStatus{Request: request, Result: result, StartedAt: &started, FinishedAt: &finished}
 	})
 }
 
@@ -64,10 +65,13 @@ func (e *platformEnv) annotate(key, value string) {
 	})
 }
 
-const failedSet = "2026-10-03T00-00-04Z"
+const (
+	failedSet  = "2026-10-03T00-00-04Z"
+	tenMinutes = 10 * time.Minute
+)
 
-// After a restore that failed the backups are told when, and hold what was made
-// before; a request refused afterwards, which overwrites what the status says
+// After a restore that failed the backups are told when it started, and hold what
+// was made before; a request refused afterwards, which overwrites what the status says
 // of the restore, changes nothing of it. The annotation with that time, and no
 // other, leaves the newest held alone.
 func TestAfterAFailedRestoreTheDumpsBeforeItAreHeld(t *testing.T) {
@@ -89,7 +93,7 @@ func TestAfterAFailedRestoreTheDumpsBeforeItAreHeld(t *testing.T) {
 	assert.Equal(t, failedSet, h.Restore)
 	assert.Equal(t, "2026-10-04T18:00:00Z", stamp(h.Since.Time))
 	assert.Contains(t, backupCondition(e.zaentrum()).Message, "; the dumps made before the restore of "+failedSet+
-		" failed are kept: until 30 days after a restore succeeds, or zaentrum.io/backup-pruning-resume is set to 2026-10-04T18:00:00Z")
+		" failed are kept: until 30 days after a restore of one of them succeeds, or zaentrum.io/backup-pruning-resume is set to 2026-10-04T18:00:00Z")
 
 	// A request that is refused takes the failed restore's place in the status.
 	e.annotate(zaentrumv1alpha1.RestoreRequestAnnotation, "yesterday")
@@ -131,8 +135,9 @@ func TestPruningStaysResumedWhileTheFailedRestoreIsReported(t *testing.T) {
 }
 
 // A second failure, with no success in between: what was made before either is
-// held, and once let go of the newest before each. One after a success, and a
-// dump of the databases it left, begins anew.
+// held, and once let go of the newest before the first, before the first since
+// the annotation, and before the last. One after a success, and a dump of the
+// databases it left, begins anew.
 func TestALaterFailureIsHeldAgain(t *testing.T) {
 	e := newPlatformEnv(t, verifyCR(), nil)
 	e.reconcile()
@@ -152,18 +157,24 @@ func TestALaterFailureIsHeldAgain(t *testing.T) {
 
 	second := fail(failedSet + "#2")
 	assert.Equal(t, templates.BackupHold{KeepBefore: second}, e.told(), "the annotation is of the one before")
+	resume(second)
+	assert.Equal(t, templates.BackupHold{KeepLastBefore: first + " " + second}, e.told())
 	third := fail(failedSet + "#3")
-	resume(third)
-	assert.Equal(t, templates.BackupHold{KeepLastBefore: first + " " + third}, e.told())
+	between := fail(failedSet + "#3b")
+	last := fail(failedSet + "#3c")
+	assert.Equal(t, templates.BackupHold{KeepBefore: last}, e.told())
+	resume(last)
+	times := first + " " + third + " " + last
+	assert.Equal(t, templates.BackupHold{KeepLastBefore: times}, e.told(), "not %s", between)
 
 	succeed := func() string {
 		e.clock = e.clock.Add(24 * time.Hour)
 		e.restoreEnded(failedSet+"#4", zaentrumv1alpha1.RestoreSucceeded)
 		e.reconcile()
-		return stamp(e.clock)
+		return stamp(e.clock.Add(tenMinutes))
 	}
 	restored := succeed()
-	assert.Equal(t, templates.BackupHold{KeepLastBefore: first + " " + third, RestoredAt: restored}, e.told())
+	assert.Equal(t, templates.BackupHold{KeepLastBefore: times, RestoredAt: restored}, e.told())
 
 	// No dump was made of the restored databases.
 	fourth := fail(failedSet + "#5")
@@ -187,7 +198,7 @@ func TestAfterARestoreThatSucceedsTheHoldRunsOut(t *testing.T) {
 	e.reconcile()
 	since := stamp(e.clock)
 	e.clock = e.clock.Add(24 * time.Hour)
-	restored := e.clock
+	restored := e.clock.Add(tenMinutes)
 	e.restoreEnded(failedSet+"#2", zaentrumv1alpha1.RestoreSucceeded)
 	e.reconcile()
 	held := templates.BackupHold{KeepBefore: since, RestoredAt: stamp(restored)}
@@ -204,16 +215,77 @@ func TestAfterARestoreThatSucceedsTheHoldRunsOut(t *testing.T) {
 		e.reconcile()
 	}
 	e.clock = restored.Add(31 * 24 * time.Hour)
-	made(restored.Add(29 * 24 * time.Hour))
-	assert.Equal(t, held, e.told(), "no backup has run since the 30 days were over")
+	made(restored.Add(-time.Hour))
+	assert.Equal(t, held, e.told(), "no backup has run since")
 	made(e.clock, "OtherInstallation", "BeforeFailedRestore")
 	assert.Equal(t, held, e.told(), "the last one held some")
 	made(e.clock, strings.Fields(strings.Repeat("OtherInstallation ", 25))...)
-	assert.Equal(t, held, e.told(), "the last one held more than it names")
-	made(e.clock, "OtherInstallation")
 	assert.Equal(t, templates.BackupHold{}, e.told())
 	assert.Nil(t, e.backup().PruningHeld)
 	assert.NotContains(t, backupCondition(e.zaentrum()).Message, "are kept")
+}
+
+// Which restores that succeed start the 30 days: one of a dump made before the
+// first failure does, and a later one of those does not start them anew. One of
+// a dump made after it does not, and takes them back; nor does one whose dump
+// has no time, or one that ended before the failure, by a clock set back.
+func TestOnlyADumpFromBeforeTheFailureEndsTheHold(t *testing.T) {
+	e := newPlatformEnv(t, verifyCR(), nil)
+	e.reconcile()
+	e.restoreEnded(failedSet, zaentrumv1alpha1.RestoreFailed) // on the 4th, at 18:00
+	e.reconcile()
+	since := stamp(e.clock)
+	succeed := func(request string) string {
+		e.restoreEnded(request, zaentrumv1alpha1.RestoreSucceeded)
+		e.reconcile()
+		return stamp(e.clock.Add(tenMinutes))
+	}
+	untold := templates.BackupHold{KeepBefore: since}
+
+	e.clock = e.clock.Add(-24 * time.Hour)
+	succeed(failedSet)
+	assert.Equal(t, untold, e.told(), "it ended before the failure")
+	e.clock = e.clock.Add(5 * 24 * time.Hour) // the 8th
+	for _, made := range []string{"2026-10-05T00-00-04Z", "2026-10-04T18-00-00Z", "latest", ""} {
+		succeed(made)
+		assert.Equal(t, untold, e.told(), made)
+	}
+
+	restored := succeed(failedSet)
+	counted := templates.BackupHold{KeepBefore: since, RestoredAt: restored}
+	assert.Equal(t, counted, e.told())
+	e.clock = e.clock.Add(3 * 24 * time.Hour)
+	succeed(failedSet + "#2")
+	assert.Equal(t, counted, e.told(), "a later one does not start them anew")
+	succeed("2026-10-10T00-00-04Z")
+	assert.Equal(t, counted, e.told(), "a dump of the restored databases is as good")
+	succeed("2026-10-05T00-00-04Z#2")
+	assert.Equal(t, untold, e.told(), "one of the databases the failure left is not")
+
+	// After a second failure what was made between the two is no good dump.
+	e.clock = e.clock.Add(24 * time.Hour) // the 12th
+	e.restoreEnded(failedSet, zaentrumv1alpha1.RestoreFailed)
+	e.reconcile()
+	since = stamp(e.clock)
+	e.clock = e.clock.Add(24 * time.Hour)
+	succeed("2026-10-11T00-00-04Z")
+	assert.Equal(t, templates.BackupHold{KeepBefore: since}, e.told())
+	restored = succeed(failedSet)
+	assert.Equal(t, templates.BackupHold{KeepBefore: since, RestoredAt: restored}, e.told())
+}
+
+// Where no dump is left to hold, the condition says of none that it is kept.
+func TestTheConditionSaysNothingOfAHoldThatHoldsNothing(t *testing.T) {
+	e := newPlatformEnv(t, verifyCR(), nil)
+	e.reconcile()
+	e.restoreEnded(failedSet, zaentrumv1alpha1.RestoreFailed)
+	e.reconcile()
+	require.Contains(t, backupCondition(e.zaentrum()).Message, "are kept")
+	e.clock = e.clock.Add(24 * time.Hour)
+	e.backupStatusSet(func(b *zaentrumv1alpha1.BackupStatus) { b.LastDump = e.clock.Format(dumpNameLayout) })
+	e.reconcile()
+	assert.NotContains(t, backupCondition(e.zaentrum()).Message, "are kept")
+	assert.NotNil(t, e.backup().PruningHeld, "a dump made later by an earlier clock is held all the same")
 }
 
 // A restore ends as failed and the resource is refused from the next pass on,
