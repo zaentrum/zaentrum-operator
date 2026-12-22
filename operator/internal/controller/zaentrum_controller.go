@@ -237,7 +237,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// The further volumes of the libraries: those whose claim every workload
 	// can mount; one that is not there keeps none of them from starting
 	// (libraryvolumes.go). A claim that cannot be read defers the render.
-	libraryVolumes, err := r.planLibraryVolumes(ctx, &z)
+	libraryVolumes, err := r.planLibraryVolumes(ctx, &z, db.volume)
 	if err != nil {
 		logger.Info("render deferred", "reason", err.Error())
 		return ctrl.Result{RequeueAfter: verifyRequeueAfter}, nil

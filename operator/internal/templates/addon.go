@@ -42,12 +42,35 @@ vpn:
   proxy: {{ .Values.vpn.proxy | toJson }}
 `
 
-const addonPlatformTemplateName = "templates/zaentrum-addon-platform.yaml"
+// partialsTemplateName is the template evalPartials renders.
+const partialsTemplateName = "templates/zaentrum-partials.yaml"
 
 // AddonPlatformValues returns the reserved `zaentrum` values block for addons
 // installed next to the platform described by z (contract: addon charts, §1).
 // Only the chart's partials are rendered, not the platform itself.
 func AddonPlatformValues(z *zaentrumv1alpha1.Zaentrum) (map[string]interface{}, error) {
+	v := NewValues(z)
+	chartVals := v.chartValues()
+	chartVals["vpn"] = map[string]interface{}{"proxy": z.Spec.VPN.Proxy}
+	return evalPartials(addonPlatformTemplate, chartVals, v.Namespace)
+}
+
+// PlatformClaims are the claims the platform keeps its own data on, each with
+// what it holds, as the chart's z.platformClaims names them for these values.
+func PlatformClaims(v Values) (map[string]string, error) {
+	vals, err := evalPartials(`{{ include "z.platformClaims" . }}`, v.chartValues(), v.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	claims := make(map[string]string, len(vals))
+	for claim, holds := range vals {
+		claims[claim] = fmt.Sprint(holds)
+	}
+	return claims, nil
+}
+
+// evalPartials renders body, a YAML mapping, with the chart's partials alone.
+func evalPartials(body string, chartVals map[string]interface{}, namespace string) (map[string]interface{}, error) {
 	chrt, err := loadChart()
 	if err != nil {
 		return nil, err
@@ -58,32 +81,29 @@ func AddonPlatformValues(z *zaentrumv1alpha1.Zaentrum) (map[string]interface{}, 
 			tpls = append(tpls, f)
 		}
 	}
-	chrt.Templates = append(tpls, &chart.File{Name: addonPlatformTemplateName, Data: []byte(addonPlatformTemplate)})
+	chrt.Templates = append(tpls, &chart.File{Name: partialsTemplateName, Data: []byte(body)})
 
-	v := NewValues(z)
-	chartVals := v.chartValues()
-	chartVals["vpn"] = map[string]interface{}{"proxy": z.Spec.VPN.Proxy}
-	relOpts := chartutil.ReleaseOptions{Name: "zaentrum", Namespace: v.Namespace}
+	relOpts := chartutil.ReleaseOptions{Name: "zaentrum", Namespace: namespace}
 	renderVals, err := chartutil.ToRenderValues(chrt, chartVals, relOpts, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build render values: %w", err)
 	}
 	rendered, err := engine.Render(chrt, renderVals)
 	if err != nil {
-		return nil, fmt.Errorf("render addon platform values: %w", err)
+		return nil, fmt.Errorf("render platform values: %w", err)
 	}
-	var body string
+	var result string
 	for name, out := range rendered {
-		if strings.HasSuffix(name, "/"+addonPlatformTemplateName) {
-			body = out
+		if strings.HasSuffix(name, "/"+partialsTemplateName) {
+			result = out
 		}
 	}
 	vals := map[string]interface{}{}
-	if err := yaml.Unmarshal([]byte(body), &vals); err != nil {
-		return nil, fmt.Errorf("decode addon platform values: %w", err)
+	if err := yaml.Unmarshal([]byte(result), &vals); err != nil {
+		return nil, fmt.Errorf("decode platform values: %w", err)
 	}
 	if len(vals) == 0 {
-		return nil, fmt.Errorf("addon platform values rendered empty")
+		return nil, fmt.Errorf("platform values rendered empty")
 	}
 	return vals, nil
 }

@@ -1112,10 +1112,22 @@ platform's version has one that does.
 The operator reads the claims on every pass and leaves out one the workloads
 could not mount, so that it keeps none of them from starting: a claim that is
 not there, is being deleted, is not bound yet or has lost its volume, is
-`ReadWriteOncePod` or is a block device. The condition `LibraryVolumes` is true
-(`Mounted`) when every volume listed is mounted, and else false
-(`ClaimNotFound`), naming the claims and why. A volume that comes or goes
-starts those workloads again, and stops an encode that runs.
+`ReadWriteOncePod` or is a block device. It also leaves out one that is only
+`ReadOnlyMany`, as titles are written there, and the platform's own claims (the
+media library's, the database's, the backups', the event broker's) and an
+addon's. The condition `LibraryVolumes` is true (`Mounted`) when every volume
+listed is mounted, and else false (`ClaimNotFound`), naming the claims and why.
+A volume that comes or goes starts those workloads again, and stops an encode
+that runs.
+
+- A claim whose storage class binds on first use (`WaitForFirstConsumer`) stays
+  `Pending`, as no workload names it before it is bound: bind it first with a pod
+  of its own that mounts it once.
+- Deleting a listed claim takes effect at once: the workloads let go of it on
+  the operator's next pass, a running encode stops, and the claim is gone.
+- A bound claim whose server is away is still mounted, and keeps the workloads
+  that mount it from starting until the server is back or the volume is taken
+  off the list.
 
 The operator cannot tell where a volume can be reached from: every one of the
 workloads mounts every volume, so where they run on several nodes a claim has

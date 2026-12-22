@@ -428,9 +428,11 @@ zaentrum.io/mail-secret: {{ .Values.mail.secretVersion | quote }}
 {{- .Values.mail.port | default $port | int -}}
 {{- end -}}
 
-{{/* z.postgresClaim — the claim the bundled Postgres keeps its data on. */}}
+{{/* z.postgresClaim — the claim the bundled Postgres keeps its data on;
+     z.postgresOwnClaim — the one the chart provisions for it. */}}
+{{- define "z.postgresOwnClaim" -}}postgres-data{{- end -}}
 {{- define "z.postgresClaim" -}}
-{{- .Values.storage.postgres.claimName | default "postgres-data" -}}
+{{- .Values.storage.postgres.claimName | default (include "z.postgresOwnClaim" .) -}}
 {{- end -}}
 
 {{/*
@@ -468,9 +470,11 @@ backup.enabled, else wherever it keeps its data on a claim (z.postgresVolume)
 {{- end -}}
 {{- end -}}
 
-{{/* z.backupClaim — the claim the dumps are kept on. */}}
+{{/* z.backupClaim — the claim the dumps are kept on; z.backupOwnClaim — the one
+     the chart provisions for them. */}}
+{{- define "z.backupOwnClaim" -}}backups{{- end -}}
 {{- define "z.backupClaim" -}}
-{{- .Values.backup.claimName | default "backups" -}}
+{{- .Values.backup.claimName | default (include "z.backupOwnClaim" .) -}}
 {{- end -}}
 
 {{/* z.restoring — the dump a restore restores the bundled Postgres from this
@@ -641,10 +645,28 @@ imagePullSecrets:
 {{- define "z.mediaClaimName" -}}media{{- end -}}
 
 {{/*
+z.platformClaims — every claim the platform keeps its own data on, as JSON, each
+with what it holds: those the values name, and those the chart provisions, which
+stay when another is named. No library's volume may be one of them. The
+operator reads the same (templates.PlatformClaims).
+*/}}
+{{- define "z.platformClaims" -}}
+{{- $claims := dict (include "z.mediaClaimName" .) "media library" -}}
+{{- range list (include "z.postgresOwnClaim" .) (include "z.postgresClaim" .) (include "z.postgresVolume" .) -}}
+{{- if ne . "emptyDir" -}}{{- $_ := set $claims . "database" -}}{{- end -}}
+{{- end -}}
+{{- range list (include "z.backupOwnClaim" .) (include "z.backupClaim" .) -}}
+{{- $_ := set $claims . "backups" -}}
+{{- end -}}
+{{- with .Values.storage.kafkaPvc -}}{{- $_ := set $claims . "event broker" -}}{{- end -}}
+{{- $claims | toJson -}}
+{{- end -}}
+
+{{/*
 z.libraryVolumes — the further volumes of the libraries (storage.libraryVolumes)
 as JSON, checked: a name is a folder of its own below /var/lib/katalog-volumes,
-and no claim is mounted twice in one pod, nor the media library's again, which
-the kubelet may never finish. The operator passes only claims a pod can mount.
+no claim is mounted twice in one pod, which the kubelet may never finish, and
+none is the platform's own. The operator passes only claims a pod can mount.
 
 z.libraryVolumeMounts, z.libraryVolumeSources — the mounts and the volumes of
 every workload that mounts the media library. Called with (dict "root" $), and
@@ -660,13 +682,16 @@ separated by a colon, as chino-stream and the live worker read them.
 {{- $volumes := .Values.storage.libraryVolumes | default list -}}
 {{- if gt (len $volumes) 8 -}}{{- fail (printf "storage.libraryVolumes: %d volumes, and 8 is the most" (len $volumes)) -}}{{- end -}}
 {{- $names := dict -}}
-{{- $claims := dict (include "z.mediaClaimName" .) true -}}
+{{- $claims := dict -}}
+{{- $own := dict -}}
+{{- if $volumes -}}{{- $own = include "z.platformClaims" . | fromJson -}}{{- end -}}
 {{- range $volumes -}}
 {{- $name := toString .name -}}
 {{- $claim := toString (.claimName | default "") -}}
 {{- if or (eq $name "media") (not (regexMatch "\\A[a-z][a-z0-9-]{0,29}\\z" $name)) -}}{{- fail (printf "storage.libraryVolumes: %q is no volume's name: 1 to 30 lowercase letters, digits and hyphens, the first a letter, and not media" $name) -}}{{- end -}}
 {{- if hasKey $names $name -}}{{- fail (printf "storage.libraryVolumes: the volume %s is listed twice" $name) -}}{{- end -}}
 {{- if not $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s names no claim (claimName)" $name) -}}{{- end -}}
+{{- if hasKey $own $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s: the claim %s is the platform's own (%s)" $name $claim (get $own $claim)) -}}{{- end -}}
 {{- if hasKey $claims $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s: the claim %s is mounted already" $name $claim) -}}{{- end -}}
 {{- $_ := set $names $name true -}}
 {{- $_ := set $claims $claim true -}}

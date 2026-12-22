@@ -20,6 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	zaentrumv1alpha1 "github.com/zaentrum/zaentrum-operator/operator/api/v1alpha1"
+	"github.com/zaentrum/zaentrum-operator/operator/internal/addon"
+	"github.com/zaentrum/zaentrum-operator/operator/internal/templates"
 )
 
 // Change L.C4 of the specification: further volumes for the libraries.
@@ -60,6 +62,18 @@ func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
 		claim("one-pod", func(c *corev1.PersistentVolumeClaim) {
 			c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}
 		}),
+		claim("read-only", func(c *corev1.PersistentVolumeClaim) {
+			c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}
+		}),
+		claim("read-and-write", func(c *corev1.PersistentVolumeClaim) {
+			c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany, corev1.ReadWriteOnce}
+		}),
+		claim("once-ours", func(c *corev1.PersistentVolumeClaim) {
+			c.Labels = map[string]string{templates.LabelPlatform: "zaentrum"}
+		}),
+		claim("addons", func(c *corev1.PersistentVolumeClaim) {
+			c.Labels = map[string]string{addon.LabelAddon: "example"}
+		}),
 		// A claim of the name in another namespace is no claim of the platform's.
 		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "elsewhere", Namespace: "other"},
 			Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}},
@@ -76,8 +90,17 @@ func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
 			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim gone of volume archive is not there. Mounted: films"},
 		"none there": {listed: volumesOf("a", "gone", "b", "elsewhere"),
 			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim gone of volume a is not there; claim elsewhere of volume b is not there"},
-		"not bound":     {listed: volumesOf("a", "waits"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim waits of volume a is not bound to a volume"},
-		"no phase yet":  {listed: volumesOf("a", "new"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim new of volume a is not bound to a volume"},
+		"not bound": {listed: volumesOf("a", "waits"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim waits of volume a is Pending: bind it first, with a pod of its own if its class binds on first use"},
+		"no phase yet": {listed: volumesOf("a", "new"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim new of volume a is Pending: bind it first, with a pod of its own if its class binds on first use"},
+		"read only": {listed: volumesOf("a", "read-only", "b", "read-and-write"), mounted: volumesOf("b", "read-and-write"),
+			status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim read-only of volume a is ReadOnlyMany: name one that can be written. Mounted: b"},
+		"one the operator made": {listed: volumesOf("a", "once-ours"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim once-ours of volume a is the platform's own: name another claim"},
+		"an addon's": {listed: volumesOf("a", "addons"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim addons of volume a is the addon example's: name another claim"},
 		"lost":          {listed: volumesOf("a", "lost"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim lost of volume a has lost its volume"},
 		"being deleted": {listed: volumesOf("a", "going"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim going of volume a is being deleted"},
 		"a block device": {listed: volumesOf("a", "block"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
@@ -85,7 +108,7 @@ func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
 		"for one pod": {listed: volumesOf("a", "one-pod"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
 			says: "left out: claim one-pod of volume a is ReadWriteOncePod, for one pod alone"},
 		"a claim twice, and the library's own": {listed: volumesOf("a", "good", "b", "good", "c", "media"), mounted: volumesOf("a", "good"),
-			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim good of volume b is mounted already; claim media of volume c is mounted already. Mounted: a"},
+			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim good of volume b is mounted already; claim media of volume c is the platform's own (media library): name another claim. Mounted: a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			z := verifyCR()
@@ -97,7 +120,7 @@ func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
 				objs = append(objs, o.DeepCopyObject().(client.Object))
 			}
 			r := tlsReconciler(t, false, objs...)
-			mounted, err := r.planLibraryVolumes(context.Background(), z)
+			mounted, err := r.planLibraryVolumes(context.Background(), z, "postgres-data")
 			require.NoError(t, err)
 			assert.Equal(t, c.mounted, mounted)
 			cond := meta.FindStatusCondition(z.Status.Conditions, condTypeLibraryVolumes)
@@ -107,6 +130,30 @@ func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
 			}
 			require.NotNil(t, cond)
 			assert.Equal(t, []string{string(c.status), c.reason, c.says}, []string{string(cond.Status), cond.Reason, cond.Message})
+		})
+	}
+}
+
+// Every claim the platform keeps its own data on is left out, bound and
+// writable as it is, and the condition says what it holds.
+func TestLC4AClaimOfThePlatformsIsLeftOut(t *testing.T) {
+	for claim, holds := range map[string]string{
+		"media": "media library", "postgres-data": "database", "my-database": "database", "old-database": "database",
+		"backups": "backups", "my-dumps": "backups", "my-events": "event broker",
+	} {
+		t.Run(claim, func(t *testing.T) {
+			z := verifyCR()
+			z.Spec.Storage.KafkaPVC = "my-events"
+			z.Spec.Storage.Postgres.ClaimName = "my-database"
+			z.Spec.Backup.ClaimName = "my-dumps"
+			z.Spec.Storage.LibraryVolumes = volumesOf("a", claim)
+			mounted, err := tlsReconciler(t, false, boundClaim(claim)).planLibraryVolumes(context.Background(), z, "old-database")
+			require.NoError(t, err)
+			assert.Empty(t, mounted)
+			cond := meta.FindStatusCondition(z.Status.Conditions, condTypeLibraryVolumes)
+			require.NotNil(t, cond)
+			assert.Equal(t, metav1.ConditionFalse, cond.Status)
+			assert.Equal(t, "left out: claim "+claim+" of volume a is the platform's own ("+holds+"): name another claim", cond.Message)
 		})
 	}
 }

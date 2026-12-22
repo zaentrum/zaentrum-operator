@@ -13,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	zaentrumv1alpha1 "github.com/zaentrum/zaentrum-operator/operator/api/v1alpha1"
+	"github.com/zaentrum/zaentrum-operator/operator/internal/addon"
+	"github.com/zaentrum/zaentrum-operator/operator/internal/templates"
 )
 
 // This file decides which further volumes of the libraries
@@ -26,20 +28,15 @@ import (
 // deleted, is taken out of the workloads by the next, each of which starts
 // again for it.
 
-const (
-	condTypeLibraryVolumes = "LibraryVolumes"
-
-	// mediaClaim is the claim of the media library (the chart's
-	// z.mediaClaimName).
-	mediaClaim = "media"
-)
+const condTypeLibraryVolumes = "LibraryVolumes"
 
 // planLibraryVolumes are the further volumes this pass mounts, by name, and
 // writes the LibraryVolumes condition; without one listed there is no
-// condition. A claim that cannot be read, for any reason but that it is not
-// there, is an error: the render waits for an answer rather than take a volume
-// out of every workload on a guess.
-func (r *ZaentrumReconciler) planLibraryVolumes(ctx context.Context, z *zaentrumv1alpha1.Zaentrum) ([]zaentrumv1alpha1.LibraryVolume, error) {
+// condition. postgresVolume is where the bundled Postgres's data is this pass
+// (planDatabase). A claim that cannot be read, for any reason but that it is
+// not there, is an error: the render waits for an answer rather than take a
+// volume out of every workload on a guess.
+func (r *ZaentrumReconciler) planLibraryVolumes(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, postgresVolume string) ([]zaentrumv1alpha1.LibraryVolume, error) {
 	listed := append([]zaentrumv1alpha1.LibraryVolume(nil), z.Spec.Storage.LibraryVolumes...)
 	if len(listed) == 0 {
 		meta.RemoveStatusCondition(&z.Status.Conditions, condTypeLibraryVolumes)
@@ -48,12 +45,21 @@ func (r *ZaentrumReconciler) planLibraryVolumes(ctx context.Context, z *zaentrum
 	// By name, so that another order in the resource starts nothing again.
 	sort.SliceStable(listed, func(i, j int) bool { return listed[i].Name < listed[j].Name })
 
+	vals := templates.NewValues(z)
+	vals.PostgresVolume = postgresVolume
+	own, err := templates.PlatformClaims(vals)
+	if err != nil {
+		return nil, fmt.Errorf("the platform's own claims: %w", err)
+	}
+
 	var mounted []zaentrumv1alpha1.LibraryVolume
 	var names, left []string
-	claims := map[string]bool{mediaClaim: true}
+	claims := map[string]bool{}
 	for _, v := range listed {
 		var why string
-		if claims[v.ClaimName] {
+		if holds := own[v.ClaimName]; holds != "" {
+			why = "is the platform's own (" + holds + "): name another claim"
+		} else if claims[v.ClaimName] {
 			// The resource's rule refuses it; a cluster may not run the rule.
 			why = "is mounted already"
 		} else {
@@ -89,26 +95,40 @@ func (r *ZaentrumReconciler) planLibraryVolumes(ctx context.Context, z *zaentrum
 	return mounted, nil
 }
 
-// unmountable says why the pods that mount the media library could not all
-// mount the claim, or nothing. A claim waits for its volume, or has lost it,
-// and a pod that names it waits with it; so does a new pod that names a claim
-// being deleted. ReadWriteOncePod lets one pod in, and there are several; a
-// block device is no folder.
+// unmountable says why the claim is no library's volume, or nothing: it is one
+// the operator made, for the platform under a name it has no more or for an
+// addon, or the pods that mount the media library could not all mount it and
+// write to it.
+//
+// A pod that names a claim without a volume waits with it, so the claim is
+// left out until it is bound; one whose class binds on first use therefore has
+// to be bound by another pod. A new pod waits on a claim being deleted too.
+// ReadWriteOncePod lets one pod in, and there are several; a block device is no
+// folder; and titles are written to a volume, which ReadOnlyMany does not let.
 func unmountable(claim *corev1.PersistentVolumeClaim) string {
 	switch {
+	case claim.Labels[templates.LabelPlatform] != "":
+		return "is the platform's own: name another claim"
+	case claim.Labels[addon.LabelAddon] != "":
+		return "is the addon " + claim.Labels[addon.LabelAddon] + "'s: name another claim"
 	case claim.DeletionTimestamp != nil:
 		return "is being deleted"
 	case claim.Status.Phase == corev1.ClaimLost:
 		return "has lost its volume"
 	case claim.Status.Phase != corev1.ClaimBound:
-		return "is not bound to a volume"
+		return "is Pending: bind it first, with a pod of its own if its class binds on first use"
 	case claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode == corev1.PersistentVolumeBlock:
 		return "is a block device"
 	}
+	readOnly := len(claim.Spec.AccessModes) > 0
 	for _, mode := range claim.Spec.AccessModes {
 		if mode == corev1.ReadWriteOncePod {
 			return "is ReadWriteOncePod, for one pod alone"
 		}
+		readOnly = readOnly && mode == corev1.ReadOnlyMany
+	}
+	if readOnly {
+		return "is ReadOnlyMany: name one that can be written"
 	}
 	return ""
 }

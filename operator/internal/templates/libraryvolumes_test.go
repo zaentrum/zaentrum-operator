@@ -169,7 +169,7 @@ func TestLC4TheChartRefusesAVolumeItCannotMount(t *testing.T) {
 		"the volume a is listed twice":                {volume("a", "one"), volume("a", "two")},
 		"the volume a names no claim":                 {volume("a", "")},
 		"the volume b: the claim one is mounted alr":  {volume("a", "one"), volume("b", "one")},
-		"the volume a: the claim media is mounted al": {volume("a", "media")},
+		"the volume a: the claim media is the platfo": {volume("a", "media")},
 		"9 volumes, and 8 is the most":                nine,
 	} {
 		_, err := render(map[string]interface{}{"storage": map[string]interface{}{"libraryVolumes": volumes}}, "zaentrum", false, nil)
@@ -177,6 +177,83 @@ func TestLC4TheChartRefusesAVolumeItCannotMount(t *testing.T) {
 	}
 	_, err := render(map[string]interface{}{"storage": map[string]interface{}{"libraryVolumes": nine[:8]}}, "zaentrum", false, nil)
 	assert.NoError(t, err)
+}
+
+// claimsOf are the claims the objects make or a pod of theirs mounts.
+func claimsOf(objs []*unstructured.Unstructured) map[string]bool {
+	out := map[string]bool{}
+	var walk func(v interface{})
+	walk = func(v interface{}) {
+		switch v := v.(type) {
+		case map[string]interface{}:
+			if pvc, ok := v["persistentVolumeClaim"].(map[string]interface{}); ok {
+				out[fmt.Sprint(pvc["claimName"])] = true
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []interface{}:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	for _, o := range objs {
+		if o.GetKind() == "PersistentVolumeClaim" {
+			out[o.GetName()] = true
+		}
+		walk(o.Object)
+	}
+	return out
+}
+
+// No claim the platform keeps its own data on is a library's volume: the chart
+// refuses each, and none that it makes or mounts is missing among them.
+func TestLC4NoClaimOfThePlatformsIsALibrarysVolume(t *testing.T) {
+	provisioned := NewValues(volumesCR())
+	named := volumesCR()
+	named.Spec.Storage.KafkaPVC = "my-events"
+	named.Spec.Storage.Postgres.ClaimName = "my-database"
+	named.Spec.Backup.ClaimName = "my-dumps"
+	moving := NewValues(named)
+	moving.PostgresVolume, moving.PostgresMigrate = "old-database", true
+	restoring := NewValues(named)
+	restoring.PostgresVolume, restoring.RestoreDump = "my-database", "zaentrum-20261222.dump"
+	emptyDir := NewValues(volumesCR())
+	emptyDir.PostgresVolume = "emptyDir"
+
+	own := map[string]string{"media": "media library", "postgres-data": "database", "backups": "backups"}
+	all := map[string]string{"media": "media library", "postgres-data": "database", "my-database": "database",
+		"backups": "backups", "my-dumps": "backups", "my-events": "event broker"}
+	withOld := map[string]string{"old-database": "database"}
+	for claim, holds := range all {
+		withOld[claim] = holds
+	}
+	for name, c := range map[string]struct {
+		vals Values
+		want map[string]string
+	}{
+		"provisioned": {provisioned, own}, "on an emptyDir": {emptyDir, own},
+		"named, and moving": {moving, withOld}, "named, and restoring": {restoring, all},
+	} {
+		got, err := PlatformClaims(c.vals)
+		require.NoError(t, err, name)
+		assert.Equal(t, c.want, got, name)
+
+		objs, err := Render(c.vals)
+		require.NoError(t, err, name)
+		used := claimsOf(objs)
+		require.NotEmpty(t, used, name)
+		for claim := range used {
+			assert.Contains(t, got, claim, "%s: the platform's claim %s", name, claim)
+		}
+		for claim, holds := range c.want {
+			vals := c.vals
+			vals.LibraryVolumes = []zaentrumv1alpha1.LibraryVolume{{Name: "archive", ClaimName: claim}}
+			_, err := Render(vals)
+			assert.ErrorContains(t, err, "the claim "+claim+" is the platform's own ("+holds+")", name)
+		}
+	}
 }
 
 // A backup's record holds the resource as it is: one without further volumes
