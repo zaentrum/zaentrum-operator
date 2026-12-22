@@ -279,7 +279,8 @@ func TestTheDatabasesNamesReachTheirJobsWhole(t *testing.T) {
 	assert.Equal(t, want, envByName(backupCron(t, platform).Spec.JobTemplate.Spec.Template.Spec.Containers[0])["DATABASES"].Value)
 	var job batchv1.Job
 	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(RestoreJob(hooks).Object, &job))
-	assert.Equal(t, want, envByName(job.Spec.Template.Spec.Containers[0])["DATABASES"].Value)
+	assert.Equal(t, want, envByName(job.Spec.Template.Spec.InitContainers[0])["DATABASES"].Value)
+	assert.Equal(t, "on", envByName(job.Spec.Template.Spec.Containers[0])["KC_DB_URL_DATABASE"].Value)
 
 	for _, name := range []string{"on", "null", "true", "yes", "kat'a log;x"} {
 		z := base("zaentrum")
