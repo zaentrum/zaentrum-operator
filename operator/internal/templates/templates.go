@@ -766,6 +766,10 @@ const (
 	// RestoreContainer runs files/postgres-restore.sh; its termination message
 	// is what was restored, or why not.
 	RestoreContainer = "restore"
+	// IdentityContainer runs files/restore-identity.sh after it, with bundled
+	// identity alone; its termination message is what it brought in step, or
+	// why it could not.
+	IdentityContainer = "identity"
 	// AnnotationRestoreDump is the dump a restore Job restores.
 	AnnotationRestoreDump = "zaentrum.io/restore-dump"
 	// RestoreRefusedExitCode is the restore script's exit code when it changed

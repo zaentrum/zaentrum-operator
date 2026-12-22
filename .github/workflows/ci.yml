@@ -37,15 +37,21 @@ jobs:
       - name: the appliance's manifests, as a render makes them
         run: ./deploy/allinone/build.sh render && git diff --exit-code -- deploy/allinone/manifests
 
-  # A database of one install of the bundled identity provider, restored into
-  # another with other Secrets, against the real provider and Postgres.
+  # One install's set restored into another with other Secrets, with the
+  # chart's own containers: the bundled Keycloak and Postgres, for real, which
+  # the operator job's tests stand in for.
   restore-identity:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v5
-      - run: bash scripts/restore-identity-proof.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: operator/go.sum
+      - name: a restore into another install
+        working-directory: operator
+        run: ZAENTRUM_TEST_CONTAINERS=1 go test ./internal/templates -run TestRC13AgainstARealProvider -v -timeout 25m
 
   # kind's real job: smoke-test that the manifests apply on a throwaway
   # vanilla cluster (NOT a runtime — see docs/architecture.md).

@@ -38,7 +38,11 @@ import (
 //	           Job starts
 //	Running    the chart's restore Job (templates/postgres-restore.yaml), as a
 //	           Job of its own: it makes sure the dump is whole, waits for every
-//	           session to leave, and recreates each database
+//	           session to leave, and recreates each database; with the bundled
+//	           Keycloak its second container then brings the restored identity
+//	           database in step with this install's Secrets, Keycloak still
+//	           stopped (files/restore-identity.sh), and one that fails there
+//	           is a restore that failed
 //	Succeeded, Failed or Refused, read from the Job; the next render starts the
 //	           clients again, and but for a refusal, which changed nothing,
 //	           the realm Job runs again over the restored realm
@@ -281,8 +285,15 @@ func (r *ZaentrumReconciler) stepRestore(ctx context.Context, z *zaentrumv1alpha
 			return true
 		}
 		done, failed := jobFinished(&job)
+		term := terminated(pods, templates.RestoreContainer)
+		// Where the Job brings the identity provider in step too, its second
+		// container, the databases are restored once the first has ended well.
+		restored := term != nil && term.ExitCode == 0 && hasContainer(&job, templates.IdentityContainer)
 		if !done {
 			msg := fmt.Sprintf("%s restores %s", job.Name, dump)
+			if restored {
+				msg = fmt.Sprintf("%s restored %s and brings the identity provider in step", job.Name, dump)
+			}
 			if hint := waitingHint(pods); hint != "" {
 				msg += "; " + hint
 			}
@@ -290,23 +301,28 @@ func (r *ZaentrumReconciler) stepRestore(ctx context.Context, z *zaentrumv1alpha
 			setRestore(z, rs)
 			return true
 		}
-		var term *corev1.ContainerStateTerminated
-		for i := range pods {
-			for _, cs := range pods[i].Status.ContainerStatuses {
-				if cs.Name == templates.RestoreContainer && cs.State.Terminated != nil {
-					term = cs.State.Terminated
-				}
-			}
-		}
 		msg := ""
 		if term != nil {
 			msg = strings.TrimSpace(term.Message)
 		}
 		switch {
 		case failed == nil:
-			return end(zaentrumv1alpha1.RestoreSucceeded, orElse(msg, "restored "+dump))
+			msg = orElse(msg, "restored "+dump)
+			if t := terminated(pods, templates.IdentityContainer); t != nil && strings.TrimSpace(t.Message) != "" {
+				msg += "; " + strings.TrimSpace(t.Message)
+			}
+			return end(zaentrumv1alpha1.RestoreSucceeded, msg)
 		case term != nil && term.ExitCode == templates.RestoreRefusedExitCode:
 			return end(zaentrumv1alpha1.RestoreRefused, orElse(msg, "refused; nothing was changed"))
+		case restored:
+			// The databases are the dump's, and the operator's jobs may not
+			// sign in to the provider: no restore that is done.
+			why := strings.TrimSuffix(failed.Reason+": "+failed.Message, ": ")
+			if t := terminated(pods, templates.IdentityContainer); t != nil {
+				why = orElse(strings.TrimSpace(t.Message), fmt.Sprintf("%s (exit %d)", orElse(t.Reason, "Error"), t.ExitCode))
+			}
+			return end(zaentrumv1alpha1.RestoreFailed, fmt.Sprintf("%s failed: the databases are restored from %s, "+
+				"the identity provider is not in step with this install: %s", job.Name, dump, why))
 		default:
 			why := msg
 			if why == "" {
@@ -315,6 +331,32 @@ func (r *ZaentrumReconciler) stepRestore(ctx context.Context, z *zaentrumv1alpha
 			return end(zaentrumv1alpha1.RestoreFailed, fmt.Sprintf("%s failed: %s", job.Name, why))
 		}
 	}
+}
+
+// terminated is how the container of that name ended, an init container among
+// them, or nil when none of the pods has one that has.
+func terminated(pods []corev1.Pod, name string) *corev1.ContainerStateTerminated {
+	var term *corev1.ContainerStateTerminated
+	for i := range pods {
+		for _, statuses := range [][]corev1.ContainerStatus{pods[i].Status.InitContainerStatuses, pods[i].Status.ContainerStatuses} {
+			for _, cs := range statuses {
+				if cs.Name == name && cs.State.Terminated != nil {
+					term = cs.State.Terminated
+				}
+			}
+		}
+	}
+	return term
+}
+
+// hasContainer says whether the Job's pods have a container of that name.
+func hasContainer(job *batchv1.Job, name string) bool {
+	for _, c := range job.Spec.Template.Spec.Containers {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // clientsUp says which of the Deployments the render stopped for the restore

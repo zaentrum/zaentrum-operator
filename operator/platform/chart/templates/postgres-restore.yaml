@@ -1,4 +1,5 @@
 {{- with include "z.restoring" . }}
+{{- $bundled := eq $.Values.identity.mode "bundled" }}
 # ── Restoring the bundled Postgres from a dump ──────────────────────────────
 #
 # Recreates every platform database from the dump {{ . }} on the backups'
@@ -7,6 +8,11 @@
 # it refuses, changing nothing. While backup.restore names a dump, every client
 # of the database is stopped (z.replicas "db") and no backup starts; the
 # script waits for their sessions to end.
+#
+# With the bundled Keycloak a second container then brings the restored
+# identity database in step with this install's Secrets, which a dump of
+# another install knows nothing of (files/restore-identity.sh), before any
+# client starts again: the first is the pod's init container then.
 #
 # A Helm hook, so `helm upgrade --set backup.restore=<dump>` stops the
 # clients and runs it; an upgrade without it starts them again. The operator
@@ -42,7 +48,7 @@ spec:
       enableServiceLinks: false
       {{- include "z.imagePullSecrets" $ | nindent 6 }}
       {{- include "z.backupSecurity" $ | nindent 6 }}
-      containers:
+      {{ if $bundled }}initContainers{{ else }}containers{{ end }}:
         - name: restore
           image: postgres:16-alpine
           command: ["/bin/bash", "-c"]
@@ -79,6 +85,76 @@ spec:
           volumeMounts:
             - { name: backups, mountPath: /backups, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+{{- if $bundled }}
+      containers:
+        # The provider's own recovery, and the provider itself on this pod's
+        # loopback alone, over the restored database: from the image the
+        # platform's Keycloak runs, which is stopped meanwhile.
+        - name: identity
+          image: {{ $.Values.keycloak.image }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+{{ $.Files.Get "files/restore-identity.sh" | indent 14 }}
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: postgres
+            - name: KC_DB_URL_DATABASE
+              value: {{ $.Values.databases.keycloak | quote }}
+            - name: KC_DB_USERNAME
+              valueFrom: { secretKeyRef: { name: zaentrum-db, key: user } }
+            - name: KC_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: zaentrum-db, key: password } }
+            # One provider, which joins no other and which nothing but this
+            # pod reaches.
+            - name: KC_CACHE
+              value: local
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_HTTP_HOST
+              value: 127.0.0.1
+            - name: KC_HOSTNAME_STRICT
+              value: "false"
+            # This install's Secrets, which the provider is brought in step
+            # with. Optional: the script says which one is missing.
+            - name: ADMIN_USERNAME
+              valueFrom: { secretKeyRef: { name: zaentrum-keycloak-admin, key: username, optional: true } }
+            - name: ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: zaentrum-keycloak-admin, key: password, optional: true } }
+            - name: MANAGER_SECRET
+              valueFrom: { secretKeyRef: { name: zaentrum-keycloak, key: client-secret, optional: true } }
+            - name: FIRST_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: zaentrum-keycloak-admin, key: realm-admin-password, optional: true } }
+            - name: DEMO_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: zaentrum-demo-user, key: password, optional: true } }
+            - name: VERIFY_PASSWORD
+              valueFrom: { secretKeyRef: { name: zaentrum-verify, key: password, optional: true } }
+            # The self-test's account, as templates/tests/verify.yaml makes it.
+            - name: VERIFY_EMAIL
+              value: zaentrum-verify@zaentrum.invalid
+            - name: HOME
+              value: /tmp
+            # The provider's heap as its Deployment has it (keycloak.yaml), and
+            # beside it kcadm, which starts a JVM per call: small and fast.
+            - name: JAVA_OPTS_KC_HEAP
+              value: "-XX:MaxRAM=1g -XX:MaxRAMPercentage=50 -XX:MinRAMPercentage=50 -XX:InitialRAMPercentage=30"
+            - name: KC_OPTS
+              value: -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:-UsePerfData -Xmx128m
+          # The provider rebuilds itself for its settings as it starts, into its
+          # own directory: no read-only root, as its Deployment has none.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "2", memory: 1536Mi }
+          terminationMessagePolicy: File
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+{{- end }}
       volumes:
         - name: backups
           persistentVolumeClaim: { claimName: {{ include "z.backupClaim" $ | quote }}, readOnly: true }
