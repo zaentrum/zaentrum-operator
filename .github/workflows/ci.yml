@@ -37,6 +37,16 @@ jobs:
       - name: the appliance's manifests, as a render makes them
         run: ./deploy/allinone/build.sh render && git diff --exit-code -- deploy/allinone/manifests
 
+  # A database of one install of the bundled identity provider, restored into
+  # another with other Secrets, against the real provider and Postgres.
+  restore-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v5
+      - run: bash scripts/restore-identity-proof.sh
+
   # kind's real job: smoke-test that the manifests apply on a throwaway
   # vanilla cluster (NOT a runtime — see docs/architecture.md).
   manifests:
