@@ -736,9 +736,10 @@ is held, and those made since are pruned to `retention` as ever.
 | another restore fails | stay, and those made between the two with them |
 | a restore request is refused | stay |
 
-So restore a dump made before `since`, not the newest there is. A dump of an
-earlier failure's half-restored databases that is still on the claim counts as
-one made before: the operator tells them by their time alone.
+So restore a dump made before `firstSince` where there is one, else `since`, not
+the newest there is. A dump of an earlier failure's half-restored databases that
+is still on the claim counts as one made before: the operator tells them by their
+time alone.
 
 ```sh
 kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
@@ -746,9 +747,12 @@ kubectl -n zaentrum annotate zaentrum zaentrum --overwrite \
 ```
 
 The time is that failure's, in any zone's writing (`Z`, `+00:00`, `+02:00`): the
-annotation lets go of nothing after a later failure. The dump that stays, you can
-delete by hand (below). On a claim that is full the annotation frees nothing
-until a backup succeeds: dumps are removed only after one.
+annotation lets go of nothing after a later failure. Once the annotation was set,
+restoring a newer dump does not end a hold: set the annotation again after each
+later failure, or the dumps add up. One to three dumps then stay until you delete
+them by hand (below). If you delete those from before `firstSince`, only the
+annotation can end a later hold. On a claim that is full the annotation frees
+nothing until a backup succeeds: dumps are removed only after one.
 
 `since` is `status.backup.restore.startedAt` of the restore that failed, so an
 install whose last restore already reads `Failed` when its operator gains this

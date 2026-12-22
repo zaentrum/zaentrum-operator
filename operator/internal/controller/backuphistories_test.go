@@ -268,6 +268,16 @@ func TestHistoriesOfAFailedRestore(t *testing.T) {
 			h.succeed(bad)
 			h.nights(60, 0)
 		},
+		"the clock is set back between two failures": func(h *history) {
+			h.nights(20, 0)
+			h.fail()
+			h.nights(1, 0)
+			h.ahead = -10 * oneDay
+			h.fail()
+			h.ahead = 0
+			h.nights(20, 0)
+			assert.Len(h.t, h.names(true), 7, "all of them are held")
+		},
 		"the operator's clock is ahead, and a backup runs at once": func(h *history) {
 			h.nights(20, 0)
 			h.now = h.now.Add(-6*time.Hour + 10*time.Minute) // when the restore ended
