@@ -397,16 +397,17 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	sort.Strings(names)
 	assert.Equal(t, []string{"admin", "nora", "ops"}, names, "nothing the recovery made is left")
 
-	// How the provider keeps its mark over an edit, for the documentation.
+	// The provider keeps its mark over an edit, so an admin who gave its own
+	// admin an address is still told from a person's account.
 	id := b.admin("", "get", "users", "-r", "master", "-q", "username=admin", "-q", "exact=true", "--fields", "id", "--format", "csv", "--noquotes")
 	marked := func() bool {
 		return strings.Contains(b.admin("", "get", "users", "-r", "master", "-q", "username=admin", "-q", "exact=true"), "is_temporary_admin")
 	}
-	t.Logf("the admin's mark: %v", marked())
+	assert.True(t, marked(), "after the step")
 	b.admin("", "update", "users/"+id, "-r", "master", "-s", "enabled=true")
-	t.Logf("after a merge that sets a field: %v", marked())
+	assert.True(t, marked(), "after a merge that sets a field")
 	b.admin("", "update", "users/"+id, "-r", "master", "-b", `{"username":"admin","enabled":true,"email":"ada@example.org"}`)
-	t.Logf("after a write that leaves the attributes out: %v", marked())
+	assert.True(t, marked(), "after a write that leaves the attributes out")
 	b.stopKeycloak()
 
 	for _, secrets := range []map[string]map[string]string{old, now} {

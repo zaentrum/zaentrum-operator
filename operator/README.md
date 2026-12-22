@@ -978,10 +978,9 @@ The operator then:
    Every other account keeps the password the set holds. An account that has
    one of these names and is not the platform's is left as it is: an account
    of the realm `master` that Keycloak did not mark as its own admin
-   (`is_temporary_admin`; an edit in Keycloak's console can take the mark away),
-   where this install's password does not sign in to it, fails the restore,
-   and the message says to name another username in Secret
-   `zaentrum-keycloak-admin`; for a `demo` or `zaentrum-verify` a person made,
+   (`is_temporary_admin`), where this install's password does not sign in to
+   it, fails the restore, and the message says to name another username in
+   Secret `zaentrum-keycloak-admin`; for a `demo` or `zaentrum-verify` a person made,
    and for a `demo` with another password, the message says that it was left.
    Where the set's own admin has another username than this install's, it
    keeps its password: remove it in Keycloak's console if nobody needs it;
