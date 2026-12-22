@@ -14,8 +14,15 @@ spec:
       secretName: {{ include "z.tlsSecret" . }}
 {{- end }}
   rules:
+{{- if include "z.hostIsIPv4" . }}
+    # The platform's host is an address, and Kubernetes allows none as a
+    # rule's host: the rule names no host, and this Ingress answers every
+    # request no other Ingress names.
+    - http:
+{{- else }}
     - host: {{ .Values.global.hostname }}
       http:
+{{- end }}
         paths:
           - path: /api/manage
             pathType: Prefix

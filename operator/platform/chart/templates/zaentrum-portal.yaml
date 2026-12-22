@@ -32,6 +32,10 @@ spec:
         - containerPort: 8080
           name: http
           protocol: TCP
+        env:
+        # The platform's origin, as people reach it (z.publicURL).
+        - name: PUBLIC_ORIGIN
+          value: {{ include "z.publicURL" . | quote }}
         readinessProbe:
           httpGet: { path: /healthz, port: http, scheme: HTTP }
           initialDelaySeconds: 3

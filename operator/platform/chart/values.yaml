@@ -5,7 +5,8 @@
 global:
   # Image tag applied to every ghcr.io/zaentrum/* image (CR spec.version / channel).
   version: latest
-  # Public host: OIDC issuer host + ingress host + KC_HOSTNAME.
+  # Public host: OIDC issuer host + ingress host + KC_HOSTNAME. A name, or an
+  # IPv4 address, with which the Ingress's rule names no host.
   hostname: zaentrum.localhost
   # app.kubernetes.io/part-of label value.
   partOf: zaentrum

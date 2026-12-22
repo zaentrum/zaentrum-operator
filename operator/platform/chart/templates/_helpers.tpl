@@ -23,6 +23,12 @@ these so image/issuer/hostAliases/pull-secrets/labels stay consistent.
 {{- include "z.issuerScheme" . }}://{{ .Values.global.hostname }}/auth
 {{- end -}}
 
+{{/* z.hostIsIPv4 — "true" where the platform's host is an IPv4 address, four
+     numbers of 0 to 255 without leading zeros. Empty: it is a name. */}}
+{{- define "z.hostIsIPv4" -}}
+{{- if regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$" (toString .Values.global.hostname) -}}true{{- end -}}
+{{- end -}}
+
 {{/* z.tlsSecret — the Secret the platform's certificate is in. */}}
 {{- define "z.tlsSecret" -}}
 {{- .Values.tls.secretName | default "zaentrum-tls" -}}

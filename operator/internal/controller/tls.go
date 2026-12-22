@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -147,8 +148,12 @@ func (r *ZaentrumReconciler) reportTLS(ctx context.Context, z *zaentrumv1alpha1.
 			set(metav1.ConditionTrue, "TerminatedInFront", "TLS for "+host+" is terminated in front of the platform "+
 				"(identity.issuerScheme https); the platform serves no certificate of its own")
 		default:
+			advice := "give it a certificate with spec.tls"
+			if ip, err := netip.ParseAddr(host); err == nil && ip.Is4() {
+				advice = "an address takes no certificate, https needs a name in spec.hostname"
+			}
 			set(metav1.ConditionFalse, "PlainHTTP", "the platform answers over plain http at http://"+host+": a browser signs in "+
-				"only on a localhost name, phones and TVs not at all; give it a certificate with spec.tls")
+				"only on a localhost name, phones and TVs not at all; "+advice)
 		}
 		return
 	}

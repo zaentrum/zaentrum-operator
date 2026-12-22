@@ -52,6 +52,12 @@ spec:
   template:
     metadata:
       labels: { app: keycloak, role: identity }
+      # Keycloak reads KC_HOSTNAME, which it takes from the ConfigMap above, as
+      # it starts, and a change of the ConfigMap alone restarts nothing. The
+      # pod template carries the value too, so that a change of the host, or of
+      # the scheme it is served with, starts Keycloak anew.
+      annotations:
+        zaentrum.io/kc-hostname: {{ include "z.kcHostname" . | quote }}
     spec:
       {{- include "z.imagePullSecrets" . | nindent 6 }}
       # The bundled postgres has no 'keycloak' database (it bootstraps only

@@ -550,6 +550,22 @@ and the Postgres follow the volume to its node.
 With `databases.mode: external` the databases are the tenant's: no claim, no
 copy, no condition.
 
+### The host (`spec.hostname`)
+
+The platform has one host, a name or an IPv4 address. The issuer, Keycloak's
+`KC_HOSTNAME`, the Ingress and the sign-in redirects come from it. The portal's
+web server and portal-api are given the origin, the scheme with the host, as
+`PUBLIC_ORIGIN`.
+
+- **A name** is the host of the Ingress's rule.
+- **An IPv4 address**, such as `192.168.1.50`: the rule names no host, as
+  Kubernetes allows none that is an address, with the same paths. Such an
+  Ingress answers every request no other Ingress names, so it is for a cluster
+  whose ingress serves this platform alone. An address takes no certificate.
+
+A change of host restarts Keycloak, which reads it as it starts: its pod
+template carries `KC_HOSTNAME`, in the annotation `zaentrum.io/kc-hostname`.
+
 ### The platform's certificate (`spec.tls`)
 
 ```yaml
