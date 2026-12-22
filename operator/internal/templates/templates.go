@@ -116,6 +116,12 @@ type Values struct {
 	// runs the realm Job again: both read the password at their start. It is
 	// the Secret's version alone, never its data.
 	MailSecretVersion string
+	// LibraryVolumes are the further volumes of the libraries mounted this
+	// pass: those of spec.storage.libraryVolumes whose claim a pod can mount.
+	// The reconciler reads the claims (libraryvolumes.go); a render that was
+	// not told of any mounts none, since a pod waits for ever for a claim that
+	// is not there.
+	LibraryVolumes []zaentrumv1alpha1.LibraryVolume
 	// Record is what the ConfigMap zaentrum-backup says made the sets, beside
 	// the platform's name and uid and the version rendered: the operator's
 	// version, the resource's spec as it is, the names of its Secrets, and the
@@ -373,6 +379,10 @@ func (v Values) chartValues() map[string]interface{} {
 	for _, u := range spec.Identity.MobileRedirectURIs {
 		mobileRedirects = append(mobileRedirects, u)
 	}
+	libraryVolumes := make([]interface{}, 0, len(v.LibraryVolumes))
+	for _, l := range v.LibraryVolumes {
+		libraryVolumes = append(libraryVolumes, map[string]interface{}{"name": l.Name, "claimName": l.ClaimName})
+	}
 	return map[string]interface{}{
 		"global": map[string]interface{}{
 			"version":          v.Version,
@@ -414,6 +424,7 @@ func (v Values) chartValues() map[string]interface{} {
 			"provisionMedia":  derefBool(spec.Storage.ProvisionMedia, true),
 			"kafkaPvc":        spec.Storage.KafkaPVC,
 			"kafkaNode":       spec.Storage.KafkaNode,
+			"libraryVolumes":  libraryVolumes,
 			"postgres": map[string]interface{}{
 				"size":      postgresSize,
 				"className": spec.Storage.Postgres.ClassName,

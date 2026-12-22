@@ -144,6 +144,11 @@ spec:
 {{- end }}
         - name: NFS_ROOT
           value: /var/lib/katalog/media
+{{- with include "z.libraryVolumePaths" . }}
+        # The further volumes a library's folders may lie on, by name.
+        - name: LIBRARY_VOLUMES
+          value: {{ . | quote }}
+{{- end }}
         - name: TMDB_API_KEY
           valueFrom:
             secretKeyRef:
@@ -206,6 +211,9 @@ spec:
         # ONE mount of the media NFS export at the parent dir (NFS_ROOT=/var/lib/katalog/media).
         - mountPath: /var/lib/katalog
           name: katalog-data
+{{- with include "z.libraryVolumeMounts" (dict "root" $) }}
+{{ . | indent 8 }}
+{{- end }}
 {{- with include "z.kafkaCertMount" . }}
 {{ . | indent 8 }}
 {{- end }}
@@ -213,6 +221,9 @@ spec:
       - name: katalog-data
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
+{{- with include "z.libraryVolumeSources" (dict "root" $) }}
+{{ . | indent 6 }}
+{{- end }}
 {{- with include "z.kafkaCertVolume" . }}
 {{ . | indent 6 }}
 {{- end }}

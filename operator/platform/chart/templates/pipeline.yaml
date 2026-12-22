@@ -124,6 +124,9 @@ spec:
         # twice in one pod hard-hangs the in-tree NFS kubelet mount, so we never do that.
         - name: katalog-data
           mountPath: /var/lib/katalog
+{{- with include "z.libraryVolumeMounts" (dict "root" $) }}
+{{ . | indent 8 }}
+{{- end }}
 {{- with include "z.kafkaCertMount" . }}
 {{ . | indent 8 }}
 {{- end }}
@@ -131,6 +134,9 @@ spec:
       - name: katalog-data
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
+{{- with include "z.libraryVolumeSources" (dict "root" $) }}
+{{ . | indent 6 }}
+{{- end }}
 {{- with include "z.kafkaCertVolume" . }}
 {{ . | indent 6 }}
 {{- end }}
@@ -270,6 +276,9 @@ spec:
         # from /var/lib/katalog/packages (shared) and writes the HLS package back there.
         - name: katalog-data
           mountPath: /var/lib/katalog
+{{- with include "z.libraryVolumeMounts" (dict "root" $) }}
+{{ . | indent 8 }}
+{{- end }}
 {{- with include "z.kafkaCertMount" . }}
 {{ . | indent 8 }}
 {{- end }}
@@ -277,6 +286,9 @@ spec:
       - name: katalog-data
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
+{{- with include "z.libraryVolumeSources" (dict "root" $) }}
+{{ . | indent 6 }}
+{{- end }}
 {{- with include "z.kafkaCertVolume" . }}
 {{ . | indent 6 }}
 {{- end }}
@@ -449,6 +461,9 @@ spec:
         # /var/lib/katalog/media, writes transcoded output to the shared /var/lib/katalog/packages.
         - mountPath: /var/lib/katalog
           name: katalog-data
+{{- with include "z.libraryVolumeMounts" (dict "root" $) }}
+{{ . | indent 8 }}
+{{- end }}
 {{- with include "z.kafkaCertMount" . }}
 {{ . | indent 8 }}
 {{- end }}
@@ -456,6 +471,9 @@ spec:
       - name: katalog-data
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
+{{- with include "z.libraryVolumeSources" (dict "root" $) }}
+{{ . | indent 6 }}
+{{- end }}
 {{- with include "z.kafkaCertVolume" . }}
 {{ . | indent 6 }}
 {{- end }}

@@ -81,7 +81,7 @@ spec:
           value: ":8090"
         # A source must lie under it: the library, where chino-stream has it.
         - name: LIVE_WORKER_MEDIA_ROOTS
-          value: /var/lib/katalog
+          value: {{ include "z.mediaRoots" . }}
         - name: LIVE_WORKER_GPU_SLOTS
           value: {{ $gpuSlots | quote }}
         - name: LIVE_WORKER_CPU_SLOTS
@@ -138,11 +138,17 @@ spec:
         - mountPath: /var/lib/katalog
           name: katalog-data
           readOnly: true
+{{- with include "z.libraryVolumeMounts" (dict "root" $ "readOnly" true) }}
+{{ . | indent 8 }}
+{{- end }}
       volumes:
       - name: katalog-data
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
           readOnly: true
+{{- with include "z.libraryVolumeSources" (dict "root" $ "readOnly" true) }}
+{{ . | indent 6 }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service

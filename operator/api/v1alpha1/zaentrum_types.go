@@ -157,6 +157,40 @@ type StorageSpec struct {
 	// there until Migrate copies its databases over.
 	// +optional
 	Postgres PostgresStorageSpec `json:"postgres,omitempty"`
+
+	// LibraryVolumes are further volumes the catalog may keep a library's
+	// folders on, beside the media library's own, which is named media. Each is
+	// a claim that exists; the chart makes none. It is mounted at
+	// /var/lib/katalog-volumes/<name> in every workload that mounts the media
+	// library, and read-only where that is. A claim that is not there, or that
+	// no pod could mount, is left out, and the LibraryVolumes condition names it.
+	// Every one of those workloads mounts every volume: where they run on
+	// several nodes, a claim has to be ReadWriteMany.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:XValidation:rule="self.all(v, self.exists_one(w, w.claimName == v.claimName))",message="each claim is listed once"
+	// +optional
+	LibraryVolumes []LibraryVolume `json:"libraryVolumes,omitempty"`
+}
+
+// LibraryVolume is a further volume of the libraries: a name, and a claim.
+type LibraryVolume struct {
+	// Name is the volume's name, as a library's folder is written with it
+	// (archive:/films): 1 to 30 lowercase letters, digits and hyphens, the first
+	// a letter, and not media.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=30
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9-]*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'media'",message="media is the name of the media library's own volume"
+	Name string `json:"name"`
+
+	// ClaimName is a PersistentVolumeClaim in the platform's namespace.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:XValidation:rule="self != 'media'",message="media is the claim of the media library itself"
+	ClaimName string `json:"claimName"`
 }
 
 // PostgresStorageSpec is where the bundled Postgres keeps its data.

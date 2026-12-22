@@ -640,6 +640,68 @@ imagePullSecrets:
      mounts it (addon charts read it as .Values.zaentrum.media.claimName). */}}
 {{- define "z.mediaClaimName" -}}media{{- end -}}
 
+{{/*
+z.libraryVolumes — the further volumes of the libraries (storage.libraryVolumes)
+as JSON, checked: a name is a folder of its own below /var/lib/katalog-volumes,
+and no claim is mounted twice in one pod, nor the media library's again, which
+the kubelet may never finish. The operator passes only claims a pod can mount.
+
+z.libraryVolumeMounts, z.libraryVolumeSources — the mounts and the volumes of
+every workload that mounts the media library. Called with (dict "root" $), and
+"readOnly" true where that mount is read-only. Bare list items, nothing without
+a further volume: wrap call sites in `with`, as z.kafkaCertMount's.
+
+z.libraryVolumePaths — LIBRARY_VOLUMES: each name and where it is mounted.
+
+z.mediaRoots — every folder an original may lie under, the media library first,
+separated by a colon, as chino-stream and the live worker read them.
+*/}}
+{{- define "z.libraryVolumes" -}}
+{{- $volumes := .Values.storage.libraryVolumes | default list -}}
+{{- if gt (len $volumes) 8 -}}{{- fail (printf "storage.libraryVolumes: %d volumes, and 8 is the most" (len $volumes)) -}}{{- end -}}
+{{- $names := dict -}}
+{{- $claims := dict (include "z.mediaClaimName" .) true -}}
+{{- range $volumes -}}
+{{- $name := toString .name -}}
+{{- $claim := toString (.claimName | default "") -}}
+{{- if or (eq $name "media") (not (regexMatch "\\A[a-z][a-z0-9-]{0,29}\\z" $name)) -}}{{- fail (printf "storage.libraryVolumes: %q is no volume's name: 1 to 30 lowercase letters, digits and hyphens, the first a letter, and not media" $name) -}}{{- end -}}
+{{- if hasKey $names $name -}}{{- fail (printf "storage.libraryVolumes: the volume %s is listed twice" $name) -}}{{- end -}}
+{{- if not $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s names no claim (claimName)" $name) -}}{{- end -}}
+{{- if hasKey $claims $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s: the claim %s is mounted already" $name $claim) -}}{{- end -}}
+{{- $_ := set $names $name true -}}
+{{- $_ := set $claims $claim true -}}
+{{- end -}}
+{{- $volumes | toJson -}}
+{{- end -}}
+{{- define "z.libraryVolumeMounts" -}}
+{{- $readOnly := .readOnly -}}
+{{- range $i, $v := include "z.libraryVolumes" .root | fromJsonArray -}}
+{{- if $i }}
+{{ end -}}
+- { name: library-{{ $v.name }}-data, mountPath: /var/lib/katalog-volumes/{{ $v.name }}{{ if $readOnly }}, readOnly: true{{ end }} }
+{{- end -}}
+{{- end -}}
+{{- define "z.libraryVolumeSources" -}}
+{{- $readOnly := .readOnly -}}
+{{- range $i, $v := include "z.libraryVolumes" .root | fromJsonArray -}}
+{{- if $i }}
+{{ end -}}
+- name: library-{{ $v.name }}-data
+  persistentVolumeClaim: { claimName: {{ $v.claimName | quote }}{{ if $readOnly }}, readOnly: true{{ end }} }
+{{- end -}}
+{{- end -}}
+{{- define "z.libraryVolumePaths" -}}
+{{- $paths := list -}}
+{{- range include "z.libraryVolumes" . | fromJsonArray -}}
+{{- $paths = append $paths (printf "%s=/var/lib/katalog-volumes/%s" .name .name) -}}
+{{- end -}}
+{{- join "," $paths -}}
+{{- end -}}
+{{- define "z.mediaRoots" -}}
+/var/lib/katalog
+{{- range include "z.libraryVolumes" . | fromJsonArray -}}:/var/lib/katalog-volumes/{{ .name }}{{- end -}}
+{{- end -}}
+
 {{/* z.workerOIDCExternalEnv — pipeline-worker client-credentials against an
      EXTERNAL realm: token endpoint derived from the issuer; client id+secret
      from the CI-provided zaentrum-worker-oidc Secret (mirrors the katalog-oidc

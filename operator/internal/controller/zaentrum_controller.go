@@ -234,6 +234,14 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		logger.Info("render deferred", "reason", err.Error())
 		return ctrl.Result{RequeueAfter: verifyRequeueAfter}, nil
 	}
+	// The further volumes of the libraries: those whose claim every workload
+	// can mount; one that is not there keeps none of them from starting
+	// (libraryvolumes.go). A claim that cannot be read defers the render.
+	libraryVolumes, err := r.planLibraryVolumes(ctx, &z)
+	if err != nil {
+		logger.Info("render deferred", "reason", err.Error())
+		return ctrl.Result{RequeueAfter: verifyRequeueAfter}, nil
+	}
 	// Another version waits for a backup of the version that runs, 30 minutes
 	// at the latest (updatebackup.go). A pass that cannot look the channel up
 	// in auto mode changes nothing of an update held back or applied: it goes
@@ -251,6 +259,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	backupAsk := r.planBackupRequest(ctx, &z, update.hold)
 	vals := templates.NewValues(&z)
 	vals.MailSecretVersion = mailSecret
+	vals.LibraryVolumes = libraryVolumes
 	vals.OpenShift = openShift
 	vals.BackupSuspend = backupAsk.hold
 	vals.Version = target

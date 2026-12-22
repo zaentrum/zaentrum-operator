@@ -1086,6 +1086,43 @@ kubectl -n zaentrum get jobs -l zaentrum.io/measure
 kubectl -n zaentrum delete job {name}
 ```
 
+### Further volumes for libraries (`spec.storage.libraryVolumes`)
+
+Beside the media library's own claim, `media`, the catalog may keep a
+library's folders on up to 8 further volumes, each a claim that exists in the
+platform's namespace; the chart makes none:
+
+```yaml
+spec:
+  storage:
+    libraryVolumes:
+      - name: archive
+        claimName: media-archive
+```
+
+Each is mounted at `/var/lib/katalog-volumes/<name>` in every workload that
+mounts the media library (katalog-manager, the pipeline's workers, and
+read-only in chino-stream and the live worker). katalog-manager is told them
+in `LIBRARY_VOLUMES` (`archive=/var/lib/katalog-volumes/archive`), and
+chino-stream (`MEDIA_ROOT`) and the live worker (`LIVE_WORKER_MEDIA_ROOTS`)
+as roots after the library's. A chino-stream from before it took several
+roots reads them as one folder, and plays no original: list a volume once the
+platform's version has one that does.
+
+The operator reads the claims on every pass and leaves out one the workloads
+could not mount, so that it keeps none of them from starting: a claim that is
+not there, is being deleted, is not bound yet or has lost its volume, is
+`ReadWriteOncePod` or is a block device. The condition `LibraryVolumes` is true
+(`Mounted`) when every volume listed is mounted, and else false
+(`ClaimNotFound`), naming the claims and why. A volume that comes or goes
+starts those workloads again, and stops an encode that runs.
+
+The operator cannot tell where a volume can be reached from: every one of the
+workloads mounts every volume, so where they run on several nodes a claim has
+to be `ReadWriteMany`. One that is `ReadWriteOnce` keeps those on another node
+from starting. Nor can it tell that two claims are one NFS export, which must
+not be mounted twice in one pod: the kubelet may never finish.
+
 ### The media pipeline (`spec.pipeline`)
 
 `features.pipeline` runs the workers that make a title playable everywhere:

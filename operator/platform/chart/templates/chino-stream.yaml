@@ -58,7 +58,7 @@ spec:
         # packaged HEVC directly, because the transcode fallback could never
         # open the source.
         - name: MEDIA_ROOT
-          value: /var/lib/katalog
+          value: {{ include "z.mediaRoots" . }}
         - name: OIDC_ISSUER
           value: {{ include "z.issuer" . }}
         - name: OIDC_AUDIENCE
@@ -138,6 +138,9 @@ spec:
         - mountPath: /var/lib/katalog
           name: katalog-data
           readOnly: true
+{{- with include "z.libraryVolumeMounts" (dict "root" $ "readOnly" true) }}
+{{ . | indent 8 }}
+{{- end }}
         - mountPath: /var/cache/katalog-hls
           name: hls-cache
       dnsPolicy: ClusterFirst
@@ -148,6 +151,9 @@ spec:
         persistentVolumeClaim:
           claimName: {{ include "z.mediaClaimName" . }}
           readOnly: true
+{{- with include "z.libraryVolumeSources" (dict "root" $ "readOnly" true) }}
+{{ . | indent 6 }}
+{{- end }}
       - name: hls-cache
         emptyDir:
           sizeLimit: 5Gi

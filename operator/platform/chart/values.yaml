@@ -93,6 +93,12 @@ storage:
   provisionMedia: true      # false → an external PV backs the `media` PVC (demo NFS); chart skips the PVC
   kafkaPvc: ""              # name of a pre-created PVC for kafka's log dir (topics survive restart); "" → emptyDir
   kafkaNode: ""             # kubernetes.io/hostname to pin kafka to (needed for a node-local kafkaPvc); "" → unpinned
+  # Further volumes for the libraries' folders, up to 8, each a claim that
+  # exists: { name: archive, claimName: media-archive } is mounted at
+  # /var/lib/katalog-volumes/archive wherever the media library is, read-only
+  # where that is. The operator leaves out a claim that is not there; plain Helm
+  # mounts what is listed, and a pod waits for a claim that is missing.
+  libraryVolumes: []
   # The bundled Postgres (databases.mode perApp or single) keeps users, watch
   # state and the catalog on a claim.
   postgres:

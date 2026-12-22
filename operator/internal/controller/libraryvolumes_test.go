@@ -1,0 +1,199 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	zaentrumv1alpha1 "github.com/zaentrum/zaentrum-operator/operator/api/v1alpha1"
+)
+
+// Change L.C4 of the specification: further volumes for the libraries.
+
+func volumesOf(pairs ...string) []zaentrumv1alpha1.LibraryVolume {
+	var out []zaentrumv1alpha1.LibraryVolume
+	for i := 0; i < len(pairs); i += 2 {
+		out = append(out, zaentrumv1alpha1.LibraryVolume{Name: pairs[i], ClaimName: pairs[i+1]})
+	}
+	return out
+}
+
+// A volume is mounted while every workload could mount its claim; any other is
+// left out, and the condition names it.
+func TestLC4OnlyAClaimEveryWorkloadCanMountIsMounted(t *testing.T) {
+	claim := func(name string, mut func(c *corev1.PersistentVolumeClaim)) client.Object {
+		c := boundClaim(name)
+		c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}
+		if mut != nil {
+			mut(c)
+		}
+		return c
+	}
+	block := corev1.PersistentVolumeBlock
+	now := metav1.Now()
+	claims := []client.Object{
+		claim("good", nil),
+		claim("one-node", func(c *corev1.PersistentVolumeClaim) {
+			c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+		}),
+		claim("waits", func(c *corev1.PersistentVolumeClaim) { c.Status.Phase = corev1.ClaimPending }),
+		claim("new", func(c *corev1.PersistentVolumeClaim) { c.Status.Phase = "" }),
+		claim("lost", func(c *corev1.PersistentVolumeClaim) { c.Status.Phase = corev1.ClaimLost }),
+		claim("going", func(c *corev1.PersistentVolumeClaim) {
+			c.DeletionTimestamp, c.Finalizers = &now, []string{"kubernetes.io/pvc-protection"}
+		}),
+		claim("block", func(c *corev1.PersistentVolumeClaim) { c.Spec.VolumeMode = &block }),
+		claim("one-pod", func(c *corev1.PersistentVolumeClaim) {
+			c.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}
+		}),
+		// A claim of the name in another namespace is no claim of the platform's.
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "elsewhere", Namespace: "other"},
+			Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}},
+	}
+	for name, c := range map[string]struct {
+		listed, mounted []zaentrumv1alpha1.LibraryVolume
+		status          metav1.ConditionStatus // "": no condition
+		reason, says    string
+	}{
+		"none listed": {},
+		"mounted, by name": {listed: volumesOf("films", "one-node", "archive", "good"), mounted: volumesOf("archive", "good", "films", "one-node"),
+			status: metav1.ConditionTrue, reason: "Mounted", says: "mounted: archive, films"},
+		"one not there": {listed: volumesOf("archive", "gone", "films", "good"), mounted: volumesOf("films", "good"),
+			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim gone of volume archive is not there. Mounted: films"},
+		"none there": {listed: volumesOf("a", "gone", "b", "elsewhere"),
+			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim gone of volume a is not there; claim elsewhere of volume b is not there"},
+		"not bound":     {listed: volumesOf("a", "waits"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim waits of volume a is not bound to a volume"},
+		"no phase yet":  {listed: volumesOf("a", "new"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim new of volume a is not bound to a volume"},
+		"lost":          {listed: volumesOf("a", "lost"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim lost of volume a has lost its volume"},
+		"being deleted": {listed: volumesOf("a", "going"), status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim going of volume a is being deleted"},
+		"a block device": {listed: volumesOf("a", "block"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim block of volume a is a block device"},
+		"for one pod": {listed: volumesOf("a", "one-pod"), status: metav1.ConditionFalse, reason: "ClaimNotFound",
+			says: "left out: claim one-pod of volume a is ReadWriteOncePod, for one pod alone"},
+		"a claim twice, and the library's own": {listed: volumesOf("a", "good", "b", "good", "c", "media"), mounted: volumesOf("a", "good"),
+			status: metav1.ConditionFalse, reason: "ClaimNotFound", says: "left out: claim good of volume b is mounted already; claim media of volume c is mounted already. Mounted: a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			z := verifyCR()
+			z.Spec.Storage.LibraryVolumes = c.listed
+			// The condition of a pass before, when volumes were listed.
+			setCondition(z, condTypeLibraryVolumes, metav1.ConditionTrue, "Mounted", "mounted: before")
+			objs := make([]client.Object, 0, len(claims))
+			for _, o := range claims {
+				objs = append(objs, o.DeepCopyObject().(client.Object))
+			}
+			r := tlsReconciler(t, false, objs...)
+			mounted, err := r.planLibraryVolumes(context.Background(), z)
+			require.NoError(t, err)
+			assert.Equal(t, c.mounted, mounted)
+			cond := meta.FindStatusCondition(z.Status.Conditions, condTypeLibraryVolumes)
+			if c.status == "" {
+				assert.Nil(t, cond)
+				return
+			}
+			require.NotNil(t, cond)
+			assert.Equal(t, []string{string(c.status), c.reason, c.says}, []string{string(cond.Status), cond.Reason, cond.Message})
+		})
+	}
+}
+
+// Through Reconcile: a claim that is not there leaves every workload as it was
+// and the pass goes on; once it is there the next pass mounts it; while it
+// cannot be read nothing changes; and once it goes it is taken out again.
+func TestLC4ReconcileFollowsTheClaim(t *testing.T) {
+	clock := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	z := verifyCR()
+	z.Spec.Storage.LibraryVolumes = volumesOf("archive", "media-archive")
+	r, c := reconcileEnv(t, z, &clock)
+	refuse := false
+	r.APIReader = interceptor.NewClient(c, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if refuse && key.Name == "media-archive" {
+				return errors.New("the API server is away")
+			}
+			return cl.Get(ctx, key, obj, opts...)
+		}})
+	ctx := context.Background()
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: verifyNS, Name: "zaentrum"}}
+	pass := func() (roots, condition string) {
+		t.Helper()
+		_, err := r.Reconcile(ctx, req)
+		require.NoError(t, err)
+		var dep appsv1.Deployment
+		require.NoError(t, c.Get(ctx, types.NamespacedName{Namespace: verifyNS, Name: "chino-stream"}, &dep))
+		for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
+			if e.Name == "MEDIA_ROOT" {
+				roots = e.Value
+			}
+		}
+		var got zaentrumv1alpha1.Zaentrum
+		require.NoError(t, c.Get(ctx, req.NamespacedName, &got))
+		if cond := meta.FindStatusCondition(got.Status.Conditions, condTypeLibraryVolumes); cond != nil {
+			condition = cond.Reason
+		}
+		applied := meta.FindStatusCondition(got.Status.Conditions, condTypeApplied)
+		require.NotNil(t, applied)
+		assert.Equal(t, metav1.ConditionTrue, applied.Status)
+		return roots, condition
+	}
+	const one, two = "/var/lib/katalog", "/var/lib/katalog:/var/lib/katalog-volumes/archive"
+
+	roots, condition := pass()
+	assert.Equal(t, []string{one, "ClaimNotFound"}, []string{roots, condition}, "no claim")
+
+	require.NoError(t, c.Create(ctx, boundClaim("media-archive")))
+	roots, condition = pass()
+	assert.Equal(t, []string{two, "Mounted"}, []string{roots, condition}, "the claim is there")
+
+	refuse = true
+	roots, condition = pass()
+	assert.Equal(t, []string{two, "Mounted"}, []string{roots, condition}, "the claim cannot be read")
+	refuse = false
+
+	require.NoError(t, c.Delete(ctx, boundClaim("media-archive")))
+	roots, condition = pass()
+	assert.Equal(t, []string{one, "ClaimNotFound"}, []string{roots, condition}, "the claim is gone")
+}
+
+// The schema holds a volume's name and claim to what the chart takes.
+func TestLC4TheSchemaOfAVolume(t *testing.T) {
+	versions, _ := dig(zaentrumCRDSpec(t, canonicalCRD), "versions").([]any)
+	field := dig(versions[0], "schema", "openAPIV3Schema", "properties", "spec", "properties", "storage", "properties", "libraryVolumes")
+	require.NotNil(t, field)
+	assert.EqualValues(t, 8, dig(field, "maxItems"))
+	assert.Equal(t, []any{"name"}, dig(field, "x-kubernetes-list-map-keys"), "each name once")
+	assert.Equal(t, []any{map[string]any{"message": "each claim is listed once",
+		"rule": "self.all(v, self.exists_one(w, w.claimName == v.claimName))"}}, dig(field, "x-kubernetes-validations"))
+	assert.ElementsMatch(t, []any{"name", "claimName"}, dig(field, "items", "required"))
+
+	name := dig(field, "items", "properties", "name")
+	assert.EqualValues(t, 30, dig(name, "maxLength"))
+	pattern, _ := dig(name, "pattern").(string)
+	require.NotEmpty(t, pattern)
+	re := regexp.MustCompile(pattern)
+	for _, ok := range []string{"a", "archive", "films-2", "a-", strings.Repeat("a", 30)} {
+		assert.True(t, re.MatchString(ok), ok)
+	}
+	for _, bad := range []string{"", "2films", "-a", "Films", "a_b", "a/b", "..", "a.b", "a b", "a\n"} {
+		assert.False(t, re.MatchString(bad), "%q", bad)
+	}
+	for _, f := range []string{"name", "claimName"} {
+		rules, _ := dig(field, "items", "properties", f, "x-kubernetes-validations").([]any)
+		require.Len(t, rules, 1, f)
+		assert.Equal(t, "self != 'media'", dig(rules[0], "rule"), f)
+	}
+}
