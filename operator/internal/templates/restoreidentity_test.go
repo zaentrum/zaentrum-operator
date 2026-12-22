@@ -669,7 +669,7 @@ func TestRC13SetsThatDiffer(t *testing.T) {
 // R.C13: a step that fails ends with 1 and its cause, holds no secret, and
 // takes its temporary admin away, or names the one that stays.
 func TestRC13AStepThatFailsSaysWhy(t *testing.T) {
-	const stays = `; the temporary admin zaentrum-restore-[0-9a-f]{16}, whose password nobody holds, may be left in the realm master: the realm Job removes it$`
+	const stays = `; the temporary admin zaentrum-restore-[0-9a-f]{16}, whose password nobody holds, may be left in the realm master: the realm Job removes it once it can sign in$`
 	for name, c := range map[string]struct {
 		env   []string
 		drop  string

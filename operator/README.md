@@ -997,8 +997,8 @@ The operator then:
 
    A step that is killed can't remove its temporary admin, named
    `zaentrum-restore-` and 16 hexadecimal digits, whose password was only ever in
-   that pod. The realm Job removes every account of the realm `master` of exactly
-   that form, and says so;
+   that pod. Once it can sign in, the realm Job removes every account of the realm
+   `master` of exactly that form, and says so;
 5. reads the result — `Succeeded`, `Refused` (nothing was changed) or
    `Failed` (one database may already be restored, or all of them and Keycloak
    is not in step: the message says which; restore again) — and starts the
