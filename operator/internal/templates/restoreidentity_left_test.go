@@ -85,8 +85,8 @@ func TestTheRealProviderRunsForWhatItTests(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal([]byte(s.With["filters"].(string)), &filters))
 		}
 	}
-	assert.ElementsMatch(t, []string{"operator/platform/chart/**", "operator/internal/templates/**", "operator/go.mod", "operator/go.sum",
-		".github/workflows/ci.yml"}, filters["restore"])
+	assert.ElementsMatch(t, []string{"operator/platform/chart/**", "operator/internal/templates/**", "operator/api/**", "operator/go.mod",
+		"operator/go.sum", ".github/workflows/ci.yml"}, filters["restore"])
 	for _, p := range filters["restore"] {
 		_, err := os.Stat(filepath.Join("../../..", strings.TrimSuffix(p, "/**")))
 		assert.NoError(t, err, "%s is there", p)

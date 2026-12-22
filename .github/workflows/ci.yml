@@ -53,6 +53,7 @@ jobs:
             restore:
               - 'operator/platform/chart/**'
               - 'operator/internal/templates/**'
+              - 'operator/api/**'
               - 'operator/go.mod'
               - 'operator/go.sum'
               - '.github/workflows/ci.yml'
