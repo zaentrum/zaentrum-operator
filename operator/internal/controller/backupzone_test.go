@@ -117,6 +117,8 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 		assert.Equal(t, why, got.Status.Backup.TimeZoneRefused, zone)
 		assert.Equal(t, "Europe/Zurich", got.Status.Backup.TimeZone, zone)
 		assert.Equal(t, "2026-10-04T22:00:00Z", nextRunOf(got), zone)
+		// The condition names the schedule the CronJob runs, not the one asked for.
+		assert.Equal(t, "no backup has run yet: the first runs on the schedule @daily", backupCondition(got).Message, zone)
 	}
 
 	// Kubernetes refuses a schedule that names a zone beside the field.

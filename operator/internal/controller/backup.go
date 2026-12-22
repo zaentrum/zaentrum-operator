@@ -153,9 +153,11 @@ func (r *ZaentrumReconciler) reportBackups(ctx context.Context, z *zaentrumv1alp
 	}
 	b.Running = running
 
-	schedule := z.Spec.Backup.Schedule
-	if schedule == "" {
-		schedule = "@daily"
+	// The schedule the CronJob is given: not the one asked for while
+	// spec.backup.timeZone is refused (backupzone.go).
+	var schedule string
+	if cron := renderedObject(platform, "CronJob", templates.BackupCronJobName); cron != nil {
+		schedule, _, _ = unstructured.NestedString(cron.Object, "spec", "schedule")
 	}
 	var status metav1.ConditionStatus
 	var reason, msg string
