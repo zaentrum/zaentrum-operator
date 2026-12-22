@@ -379,8 +379,9 @@ func TestTheBackupNamesTheFirstDumpsItHoldsBack(t *testing.T) {
 	assert.Len(t, s.Kept, 50, "and the first 50 named")
 	assert.Less(t, len(e.termination), 4096, "what the kubelet keeps of a termination message")
 
+	require.NoError(t, os.RemoveAll(filepath.Join(e.claim, s.Dump)), "the next run may be of the same second")
 	e.writeRecord(aRecord)
-	ours := e.dumpOn(ago(3*day), madeBy(thisUID, "v0.5.0"))
+	ours :=e.dumpOn(ago(3*day), madeBy(thisUID, "v0.5.0"))
 	e.dumpOn(ago(4*day), madeBy(thisUID, "v0.5.0"))
 	s = e.pruneRun("1", map[string]string{"KEEP_BEFORE": time.Now().Add(-60 * time.Hour).UTC().Format(time.RFC3339)})
 	require.Len(t, s.Held, 26)
