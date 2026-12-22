@@ -843,10 +843,14 @@ cluster's controller manager, which nothing reports.
 ```yaml
 status:
   backup:
+    schedule: "0 3 * * *"          # as the CronJob holds it
     timeZone: Europe/Zurich        # as the CronJob holds it
     nextRun: 2026-10-04T22:00:00Z  # when the schedule is next due, in UTC
     # timeZoneRefused: …           # why spec.backup.timeZone is not the zone above
 ```
+
+`schedule` is the CronJob's, the one that runs, also where no zone is set; it
+is empty while backups are off.
 
 `nextRun` is reported where `timeZone` is, computed as the CronJob's controller
 computes it; an `@every` schedule has none. It is the schedule's time also while
@@ -855,8 +859,9 @@ a backup asked for or a restore holds the schedule.
 The operator refuses a name the time zone database does not hold, `Local`, and
 a zone beside a schedule that names one itself (`TZ=`, `CRON_TZ=`), and says
 why in `status.backup.timeZoneRefused`. The CronJob then keeps the schedule and
-zone it has, a schedule changed at the same time included; where there is no
-CronJob yet, it is made with `schedule` and no zone. A name that the cluster's
+zone it has: a `schedule` changed at the same time, or while the zone is still
+refused, waits too, and `status.backup.schedule` names the one that runs. Where
+there is no CronJob yet, it is made with `schedule` and no zone. A name that the cluster's
 own database does not hold is refused the same way, with the cluster's words. A
 `schedule` that names a zone itself is one a cluster takes in no new CronJob
 since Kubernetes 1.29: with none yet, the apply fails and the `Applied`

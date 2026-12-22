@@ -105,11 +105,11 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 	e.reconcile()
 
 	for zone, why := range map[string]string{
-		"Europe/Zurichh": `spec.backup.timeZone "Europe/Zurichh" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
-		"Local":          `spec.backup.timeZone "Local" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
-		"../Europe":      `spec.backup.timeZone "../Europe" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
+		"Europe/Zurichh": `spec.backup.timeZone "Europe/Zurichh" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too`,
+		"Local":          `spec.backup.timeZone "Local" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too`,
+		"../Europe":      `spec.backup.timeZone "../Europe" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too`,
 		// Quoted as written: the blanks are what is wrong with it.
-		" Europe/Zurich ": `spec.backup.timeZone " Europe/Zurich " is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
+		" Europe/Zurich ": `spec.backup.timeZone " Europe/Zurich " is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too`,
 	} {
 		e.change(func(z *zaentrumv1alpha1.Zaentrum) {
 			z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = zone, "0 3 * * *"
@@ -135,7 +135,7 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 		e.reconcile()
 		assert.Equal(t, "@daily", e.cron().Spec.Schedule, schedule)
 		assert.Equal(t, "spec.backup.schedule names a zone itself (TZ=), which leaves no place for spec.backup.timeZone Asia/Tokyo; "+
-			"the CronJob keeps the schedule it has", e.zaentrum().Status.Backup.TimeZoneRefused, schedule)
+			"the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too", e.zaentrum().Status.Backup.TimeZoneRefused, schedule)
 	}
 
 	e.change(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Backup.Schedule = "0 3 * * *" })
@@ -143,6 +143,50 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 	assert.Equal(t, "0 3 * * *", e.cron().Spec.Schedule)
 	assert.Equal(t, "Asia/Tokyo", *e.cron().Spec.TimeZone)
 	assert.Empty(t, e.zaentrum().Status.Backup.TimeZoneRefused)
+}
+
+// The status names the schedule that runs, which is not the one asked for
+// while the zone beside it is refused: nextRun is that schedule's.
+func TestTheStatusNamesTheScheduleThatRuns(t *testing.T) {
+	z := verifyCR()
+	z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = "Europe/Zurich", "0 3 * * *"
+	e := newPlatformEnv(t, z, nil)
+	e.reconcile()
+	b := e.zaentrum().Status.Backup
+	require.NotNil(t, b)
+	assert.Equal(t, "0 3 * * *", b.Schedule)
+
+	// Schedule and zone change together, the zone one that does not exist.
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) {
+		z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = "Europe/Zurichh", "0 5 * * *"
+	})
+	e.reconcile()
+	got := e.zaentrum()
+	assert.Equal(t, "0 3 * * *", got.Status.Backup.Schedule)
+	assert.Equal(t, "Europe/Zurich", got.Status.Backup.TimeZone)
+	assert.Equal(t, "2026-10-05T01:00:00Z", nextRunOf(got))
+
+	// With a good zone, the new ones.
+	e.zone("Asia/Tokyo")
+	e.reconcile()
+	got = e.zaentrum()
+	assert.Equal(t, "0 5 * * *", got.Status.Backup.Schedule)
+	assert.Equal(t, "Asia/Tokyo", got.Status.Backup.TimeZone)
+	assert.Equal(t, "2026-10-04T20:00:00Z", nextRunOf(got))
+
+	// Named without a zone too, the default among them.
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = "", "" })
+	e.reconcile()
+	assert.Equal(t, "@daily", e.zaentrum().Status.Backup.Schedule)
+
+	// Backups off: none runs.
+	e.change(func(z *zaentrumv1alpha1.Zaentrum) {
+		off := false
+		z.Spec.Backup.Enabled = &off
+	})
+	e.reconcile()
+	require.NotNil(t, e.zaentrum().Status.Backup)
+	assert.Empty(t, e.zaentrum().Status.Backup.Schedule)
 }
 
 // A new install with a zone that does not exist has no schedule to keep: it
@@ -238,6 +282,7 @@ func TestAClusterWithoutCronJobTimeZones(t *testing.T) {
 		assert.Equal(t, "0 3 * * *", e.cron().Spec.Schedule, name)
 		assert.Nil(t, e.cron().Spec.TimeZone, name)
 		got := e.zaentrum()
+		assert.Equal(t, "0 3 * * *", got.Status.Backup.Schedule, name)
 		assert.Equal(t, zoneNotTaken, got.Status.Backup.TimeZoneRefused, name)
 		assert.Empty(t, got.Status.Backup.TimeZone, name)
 		assert.Empty(t, nextRunOf(got), name)
@@ -265,8 +310,9 @@ func TestAZoneTheClusterDoesNotKnow(t *testing.T) {
 	assert.Equal(t, "@daily", e.cron().Spec.Schedule)
 	assert.Equal(t, "Europe/Zurich", *e.cron().Spec.TimeZone)
 	got := e.zaentrum()
+	assert.Equal(t, "@daily", got.Status.Backup.Schedule)
 	assert.Contains(t, got.Status.Backup.TimeZoneRefused, `the cluster refuses spec.backup.timeZone "America/Ciudad_Juarez"`)
-	assert.Contains(t, got.Status.Backup.TimeZoneRefused, "unknown time zone; the CronJob keeps the schedule it has")
+	assert.Contains(t, got.Status.Backup.TimeZoneRefused, "unknown time zone; the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too")
 
 	// Any other failure to apply it is a failure to apply.
 	e.onApply(func(*unstructured.Unstructured) error { return errors.New("etcd is away") })

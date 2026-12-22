@@ -542,7 +542,8 @@ spec:
                       TimeZone is the zone the schedule is read in, a name of the time zone
                       database such as Europe/Zurich; it is written to the CronJob. A name the
                       database does not hold is refused (status.backup.timeZoneRefused), and
-                      the CronJob keeps the schedule it has.
+                      the CronJob keeps the schedule and zone it has: a schedule changed
+                      meanwhile waits too (status.backup.schedule names the one that runs).
                     type: string
                 type: object
               channel:
@@ -1552,6 +1553,12 @@ spec:
                     description: |-
                       Running is the name of the backup Job that runs, the schedule's or one
                       asked for; empty while none runs.
+                    type: string
+                  schedule:
+                    description: |-
+                      Schedule is when the CronJob runs a backup, as the CronJob holds it: not
+                      spec.backup.schedule while spec.backup.timeZone is refused; empty while
+                      backups are off.
                     type: string
                   sets:
                     description: |-

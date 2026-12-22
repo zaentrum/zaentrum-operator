@@ -83,7 +83,7 @@ func (p backupZone) stays() string {
 	if p.running == nil {
 		return "the schedule is applied without a zone"
 	}
-	return "the CronJob keeps the schedule it has"
+	return "the CronJob keeps the schedule and zone it has: a changed spec.backup.schedule waits too"
 }
 
 // kept is what the render gives the CronJob in place of spec.backup's schedule
@@ -144,8 +144,8 @@ func namedInSchedule(obj *unstructured.Unstructured, err error) error {
 }
 
 // reportBackupZone writes into status.backup, once the CronJob is applied and
-// its runs are read, the zone it holds, when its schedule is next due there,
-// and why that is not the zone asked for. applied is the CronJob as the apply
+// its runs are read, the schedule and zone it holds, when that schedule is next
+// due there, and why the zone is not the one asked for. applied is the CronJob as the apply
 // left it, the cluster's answer; nil where the platform makes no backups.
 func (r *ZaentrumReconciler) reportBackupZone(z *zaentrumv1alpha1.Zaentrum, zone backupZone, applied *unstructured.Unstructured) {
 	b := z.Status.Backup
@@ -153,17 +153,17 @@ func (r *ZaentrumReconciler) reportBackupZone(z *zaentrumv1alpha1.Zaentrum, zone
 		return
 	}
 	if applied == nil {
-		b.TimeZone, b.NextRun, b.TimeZoneRefused = "", nil, ""
+		b.Schedule, b.TimeZone, b.NextRun, b.TimeZoneRefused = "", "", nil, ""
 		return
 	}
-	schedule, _, _ := unstructured.NestedString(applied.Object, "spec", "schedule")
+	b.Schedule, _, _ = unstructured.NestedString(applied.Object, "spec", "schedule")
 	b.TimeZone, _, _ = unstructured.NestedString(applied.Object, "spec", "timeZone")
 	b.TimeZoneRefused = zone.refused
 	// Kubernetes 1.24 with its default settings drops the field without a word.
 	if zone.asked != "" && zone.refused == "" && b.TimeZone == "" {
 		b.TimeZoneRefused = zoneNotTaken
 	}
-	b.NextRun = nextRun(schedule, b.TimeZone, r.now().Time)
+	b.NextRun = nextRun(b.Schedule, b.TimeZone, r.now().Time)
 }
 
 // nextRun is when a schedule read in zone is next due after now, computed as

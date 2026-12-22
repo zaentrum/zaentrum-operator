@@ -292,7 +292,8 @@ type BackupSpec struct {
 	// TimeZone is the zone the schedule is read in, a name of the time zone
 	// database such as Europe/Zurich; it is written to the CronJob. A name the
 	// database does not hold is refused (status.backup.timeZoneRefused), and
-	// the CronJob keeps the schedule it has.
+	// the CronJob keeps the schedule and zone it has: a schedule changed
+	// meanwhile waits too (status.backup.schedule names the one that runs).
 	// +optional
 	TimeZone string `json:"timeZone,omitempty"`
 
@@ -1145,6 +1146,12 @@ type BackupStatus struct {
 	// asked for; empty while none runs.
 	// +optional
 	Running string `json:"running,omitempty"`
+
+	// Schedule is when the CronJob runs a backup, as the CronJob holds it: not
+	// spec.backup.schedule while spec.backup.timeZone is refused; empty while
+	// backups are off.
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
 
 	// TimeZone is the zone the CronJob's schedule is read in, as the CronJob
 	// holds it; empty where it names none.
