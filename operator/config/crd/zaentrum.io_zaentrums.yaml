@@ -137,8 +137,9 @@ spec:
                     type: integer
                   schedule:
                     description: |-
-                      Schedule is when a backup runs, as a CronJob schedule in the time zone of
-                      the cluster's controller manager. Default "@daily", at midnight.
+                      Schedule is when a backup runs, as a CronJob schedule, read in TimeZone;
+                      without one, in the time zone of the cluster's controller manager.
+                      Default "@daily", at midnight.
                     type: string
                   size:
                     anyOf:
@@ -148,6 +149,13 @@ spec:
                       5Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  timeZone:
+                    description: |-
+                      TimeZone is the zone the schedule is read in, a name of the time zone
+                      database such as Europe/Zurich; it is written to the CronJob. A name the
+                      database does not hold is refused (status.backup.timeZoneRefused), and
+                      the CronJob keeps the schedule it has.
+                    type: string
                 type: object
               channel:
                 default: stable
@@ -1078,6 +1086,11 @@ spec:
                     - request
                     - result
                     type: object
+                  nextRun:
+                    description: NextRun is when the schedule is next due, where TimeZone
+                      names its zone.
+                    format: date-time
+                    type: string
                   running:
                     description: |-
                       Running is the name of the backup Job that runs, the schedule's or one
@@ -1130,6 +1143,16 @@ spec:
                       - whole
                       type: object
                     type: array
+                  timeZone:
+                    description: |-
+                      TimeZone is the zone the CronJob's schedule is read in, as the CronJob
+                      holds it; empty where it names none.
+                    type: string
+                  timeZoneRefused:
+                    description: |-
+                      TimeZoneRefused says why spec.backup.timeZone is not the zone the
+                      schedule is read in; empty where it is, and where none is set.
+                    type: string
                 type: object
               certificate:
                 description: |-

@@ -283,10 +283,18 @@ type BackupSpec struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Schedule is when a backup runs, as a CronJob schedule in the time zone of
-	// the cluster's controller manager. Default "@daily", at midnight.
+	// Schedule is when a backup runs, as a CronJob schedule, read in TimeZone;
+	// without one, in the time zone of the cluster's controller manager.
+	// Default "@daily", at midnight.
 	// +optional
 	Schedule string `json:"schedule,omitempty"`
+
+	// TimeZone is the zone the schedule is read in, a name of the time zone
+	// database such as Europe/Zurich; it is written to the CronJob. A name the
+	// database does not hold is refused (status.backup.timeZoneRefused), and
+	// the CronJob keeps the schedule it has.
+	// +optional
+	TimeZone string `json:"timeZone,omitempty"`
 
 	// Retention is how many dumps are kept, newest first: once a backup is
 	// complete, older dumps beyond it are removed. Default 7.
@@ -1115,6 +1123,20 @@ type BackupStatus struct {
 	// asked for; empty while none runs.
 	// +optional
 	Running string `json:"running,omitempty"`
+
+	// TimeZone is the zone the CronJob's schedule is read in, as the CronJob
+	// holds it; empty where it names none.
+	// +optional
+	TimeZone string `json:"timeZone,omitempty"`
+
+	// NextRun is when the schedule is next due, where TimeZone names its zone.
+	// +optional
+	NextRun *metav1.Time `json:"nextRun,omitempty"`
+
+	// TimeZoneRefused says why spec.backup.timeZone is not the zone the
+	// schedule is read in; empty where it is, and where none is set.
+	// +optional
+	TimeZoneRefused string `json:"timeZoneRefused,omitempty"`
 
 	// Request is the last zaentrum.io/backup-request value answered: the backup
 	// it started has ended, or it was refused because the platform makes no

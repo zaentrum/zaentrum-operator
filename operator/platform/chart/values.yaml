@@ -124,6 +124,7 @@ storage:
 backup:
   enabled: null            # null: on wherever the bundled Postgres keeps its data on a claim
   schedule: "@daily"
+  timeZone: ""             # the schedule's zone, e.g. Europe/Zurich; empty: the controller manager's
   retention: 7
   size: 5Gi
   className: ""            # empty: the Postgres's (storage.postgres.className, else storage.className)

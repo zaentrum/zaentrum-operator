@@ -71,6 +71,10 @@ var KeptKinds = []schema.GroupKind{
 	{Group: "batch", Kind: "Job"},
 }
 
+// BackupSchedule is the schedule of the backups' CronJob and the zone it is
+// read in, empty for none.
+type BackupSchedule struct{ Schedule, TimeZone string }
+
 // Values is the minimal render context the controller manipulates: the CR plus
 // the version to render (the controller overrides Version with the channel
 // decision's tag). Render() maps it onto the chart's values.yaml.
@@ -109,6 +113,10 @@ type Values struct {
 	// the schedule's run and the one asked for never write at once
 	// (backuprequest.go).
 	BackupSuspend bool
+	// BackupSchedule, when set, is the schedule and zone the backups' CronJob
+	// is given in place of spec.backup's: those it has already, while
+	// spec.backup.timeZone is refused (backupzone.go).
+	BackupSchedule *BackupSchedule
 	// MailSecretVersion is the resourceVersion of the Secret spec.mail.secretName
 	// names, as the reconciler read it this pass, or empty while it is not
 	// there. The chart puts it on portal-api's pod and on the realm Job, so
@@ -358,12 +366,16 @@ func (v Values) chartValues() map[string]interface{} {
 		// nil: the chart decides, from where the Postgres keeps its data.
 		"enabled":   nil,
 		"schedule":  orDefault(spec.Backup.Schedule, "@daily"),
+		"timeZone":  spec.Backup.TimeZone,
 		"retention": int(orDefaultInt32(spec.Backup.Retention, 7)),
 		"size":      "5Gi",
 		"className": spec.Backup.ClassName,
 		"claimName": spec.Backup.ClaimName,
 		"restore":   v.RestoreDump,
 		"suspend":   v.BackupSuspend,
+	}
+	if s := v.BackupSchedule; s != nil {
+		backup["schedule"], backup["timeZone"] = s.Schedule, s.TimeZone
 	}
 	if spec.Backup.Enabled != nil {
 		backup["enabled"] = *spec.Backup.Enabled

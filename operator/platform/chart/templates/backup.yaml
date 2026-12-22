@@ -47,6 +47,9 @@ metadata:
     app.kubernetes.io/part-of: {{ .Values.global.partOf }}
 spec:
   schedule: {{ .Values.backup.schedule | default "@daily" | quote }}
+{{- with .Values.backup.timeZone }}
+  timeZone: {{ . | quote }}
+{{- end }}
   # One at a time; a run missed while the cluster was down still runs within
   # six hours of when it was due.
   concurrencyPolicy: Forbid
