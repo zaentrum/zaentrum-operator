@@ -400,7 +400,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	// How the provider keeps its mark over an edit, for the documentation.
 	id := b.admin("", "get", "users", "-r", "master", "-q", "username=admin", "-q", "exact=true", "--fields", "id", "--format", "csv", "--noquotes")
 	marked := func() bool {
-		return strings.Contains(b.admin("", "get", "users/"+id, "-r", "master"), "is_temporary_admin")
+		return strings.Contains(b.admin("", "get", "users", "-r", "master", "-q", "username=admin", "-q", "exact=true"), "is_temporary_admin")
 	}
 	t.Logf("the admin's mark: %v", marked())
 	b.admin("", "update", "users/"+id, "-r", "master", "-s", "enabled=true")

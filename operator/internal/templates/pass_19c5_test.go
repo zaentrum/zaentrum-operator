@@ -221,7 +221,7 @@ func TestRC19C5ARestoreClearsThePassKeys(t *testing.T) {
 	require.NotNil(t, job)
 	var j batchv1.Job
 	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(job.Object, &j))
-	assert.Equal(t, "portal_beta", envByName(j.Spec.Template.Spec.Containers[0])["PORTAL_DATABASE"].Value)
+	assert.Equal(t, "portal_beta", envByName(j.Spec.Template.Spec.InitContainers[0])["PORTAL_DATABASE"].Value)
 }
 
 // 19.C5: the pass key's file is 0440, and portal-api's pod reads it by its

@@ -1147,7 +1147,9 @@ const (
 	RestoreStopping RestoreResult = "Stopping"
 	// RestoreRunning means the restore Job runs.
 	RestoreRunning RestoreResult = "Running"
-	// RestoreSucceeded means every database was restored from the dump.
+	// RestoreSucceeded means every database was restored from the dump and the
+	// bundled identity provider, where there is one, is in step with the
+	// install's Secrets.
 	RestoreSucceeded RestoreResult = "Succeeded"
 	// RestoreFailed means the restore failed once it had begun; message says
 	// how far it came.

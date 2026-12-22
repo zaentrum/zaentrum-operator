@@ -222,7 +222,8 @@ if [ -z "$id" ]; then
 	done_+=("made the realm master's admin $ADMIN_USERNAME")
 	say "${done_[0]}"
 elif ! signs_in master "$ADMIN_USERNAME" "$ADMIN_PASSWORD"; then
-	account=$(kc get "users/$id" -r master) && actions=$(csv requiredActions "users/$id" -r master) ||
+	# Looked for, not read by its id: only so does the provider show the mark.
+	account=$(kc get users -r master -q "username=$ADMIN_USERNAME" -q exact=true) && actions=$(csv requiredActions "users/$id" -r master) ||
 		fail "cannot read the account $ADMIN_USERNAME of the realm master: $(why)"
 	grep -q '"is_temporary_admin" *: *\[ *"true" *\]' <<<"$account" ||
 		fail "the realm master of the set holds an account $ADMIN_USERNAME that is not marked as the provider's own admin, and it was left as it is: name another username in Secret zaentrum-keycloak-admin"
@@ -303,12 +304,12 @@ keep_account() {
 	unlock "$realm" "$account" "$id"
 }
 
-cfg=$tmp/admin.config
+cfg=$tmp/admin.config lacks=""
 realms=$(csv realm realms) ||
 	fail "the realm master's admin $ADMIN_USERNAME cannot read the realms: $(why)"
 if ! grep -qxF "$realm" <<<"$realms"; then
 	# The provider imports the realm, with this install's Secrets, at its start.
-	left+=("the realm $realm, which the set lacks and the provider imports")
+	lacks="; the set has no realm $realm: the provider imports it as it starts"
 else
 	client=$(csv id clients -r "$realm" -q "clientId=$manager") ||
 		fail "cannot look up the client $manager in the realm $realm: $(why)"
@@ -355,5 +356,6 @@ if [ ${#left[@]} -gt 0 ]; then
 	list=$(printf '%s; ' "${left[@]}")
 	summary+="; left as the set has it: ${list%; }"
 fi
+summary+=$lacks
 say "$summary"
 printf '%.3000s' "$summary" >"$termlog" 2>/dev/null || true

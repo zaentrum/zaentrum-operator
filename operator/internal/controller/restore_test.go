@@ -182,7 +182,7 @@ func TestARestoreStopsTheClientsRestoresAndStartsThemAgain(t *testing.T) {
 		assert.False(t, strings.HasPrefix(k, "helm.sh/"), k)
 	}
 	dumpEnv := ""
-	for _, ev := range job.Spec.Template.Spec.Containers[0].Env {
+	for _, ev := range job.Spec.Template.Spec.InitContainers[0].Env {
 		if ev.Name == "DUMP" {
 			dumpEnv = ev.Value
 		}

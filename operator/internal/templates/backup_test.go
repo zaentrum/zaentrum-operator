@@ -222,7 +222,7 @@ func TestARestoreStopsTheDatabasesClients(t *testing.T) {
 	assert.Equal(t, int32(0), *job.Spec.BackoffLimit, "a refusal or a failure is read, not repeated")
 	pod := job.Spec.Template.Spec
 	assert.False(t, *pod.AutomountServiceAccountToken)
-	c := pod.Containers[0]
+	c := pod.InitContainers[0]
 	assert.Equal(t, RestoreContainer, c.Name)
 	script, err := os.ReadFile("../../platform/chart/files/postgres-restore.sh")
 	require.NoError(t, err)
