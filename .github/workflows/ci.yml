@@ -60,12 +60,13 @@ jobs:
 
   # One install's set restored into another with other Secrets, with the
   # chart's own containers: the bundled Keycloak and Postgres, for real, which
-  # the operator job's tests stand in for. It takes ten minutes and more.
+  # the operator job's tests stand in for, and the platform's services, so that
+  # the whole self-test runs there. It takes fifteen minutes and more.
   restore-identity:
     needs: restore-paths
     if: github.event_name != 'pull_request' || needs.restore-paths.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -74,7 +75,7 @@ jobs:
           cache-dependency-path: operator/go.sum
       - name: a restore into another install
         working-directory: operator
-        run: ZAENTRUM_TEST_CONTAINERS=1 go test ./internal/templates -run TestRC13AgainstARealProvider -v -timeout 25m
+        run: ZAENTRUM_TEST_CONTAINERS=1 go test ./internal/templates -run TestRC13AgainstARealProvider -v -timeout 40m
 
   # kind's real job: smoke-test that the manifests apply on a throwaway
   # vanilla cluster (NOT a runtime — see docs/architecture.md).

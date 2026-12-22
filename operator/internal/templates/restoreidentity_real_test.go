@@ -2,6 +2,8 @@ package templates
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -21,20 +23,21 @@ import (
 )
 
 // realContainers, when set, has TestRC13AgainstARealProvider run: it starts the
-// chart's own containers, the bundled Keycloak and Postgres among them, with
+// chart's own containers, the bundled Keycloak and Postgres among them, and for
+// the self-check the whole platform (restoreplatform_real_test.go), with
 // Docker. ci.yml sets it in its job restore-identity.
 const realContainers = "ZAENTRUM_TEST_CONTAINERS"
 
-// realInstall is one install of the platform, as far as a restore touches it:
-// its bundled Postgres and Keycloak and the chart's Jobs over them, each
-// container run with Docker as the chart renders it, with Secrets of its own.
+// realInstall is one install of the platform: its containers and the chart's
+// Jobs over them, each run with Docker as the chart renders it, with Secrets of
+// its own.
 type realInstall struct {
 	t       *testing.T
 	name    string
 	secrets map[string]map[string]string
-	backups string // the volume the sets are on
+	claims  map[string]string // the volume of each claim the pods mount
 	objs    []*unstructured.Unstructured
-	out     *bytes.Buffer // what every container of the installs printed
+	out     *bytes.Buffer // what the Jobs and the identity provider printed
 }
 
 func docker(env []string, stdin string, args ...string) (string, int) {
@@ -59,12 +62,12 @@ func mustDocker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(out)
 }
 
-func newRealInstall(t *testing.T, run, name, backups string, out *bytes.Buffer, secrets map[string]map[string]string) *realInstall {
+func newRealInstall(t *testing.T, run, name string, claims map[string]string, out *bytes.Buffer, secrets map[string]map[string]string) *realInstall {
 	t.Helper()
-	i := &realInstall{t: t, name: run + "-" + name, secrets: secrets, backups: backups, out: out,
-		objs: renderCR(t, base("zaentrum"))}
+	i := &realInstall{t: t, name: run + "-" + name, secrets: secrets, claims: claims, out: out}
 	mustDocker(t, "network", "create", i.name)
 	t.Cleanup(func() { docker(nil, "", "network", "rm", i.name) })
+	i.route()
 	db := secrets["zaentrum-db"]
 	mustDocker(t, "run", "-d", "--name", i.name+"-pg", "--network", i.name, "--network-alias", "postgres",
 		"-e", "POSTGRES_USER="+db["user"], "-e", "POSTGRES_PASSWORD="+db["password"], "-e", "POSTGRES_DB=zaentrum", "postgres:16-alpine")
@@ -88,7 +91,9 @@ func (i *realInstall) eventually(limit time.Duration, what string, ok func() boo
 // docker's own environment, so that no value is an argument here either.
 func (i *realInstall) env(c corev1.Container, over map[string]string) (names, values []string) {
 	i.t.Helper()
+	set := map[string]string{}
 	add := func(name, value string) {
+		set[name] = value
 		names = append(names, "-e", name)
 		values = append(values, name+"="+value)
 	}
@@ -99,7 +104,12 @@ func (i *realInstall) env(c corev1.Container, over map[string]string) (names, va
 		}
 		switch from := e.ValueFrom; {
 		case from == nil:
-			add(e.Name, e.Value)
+			// A value names the variables before it as $(NAME), as in a pod.
+			v := e.Value
+			for name, value := range set {
+				v = strings.ReplaceAll(v, "$("+name+")", value)
+			}
+			add(e.Name, v)
 		case from.SecretKeyRef != nil:
 			v, ok := i.secrets[from.SecretKeyRef.Name][from.SecretKeyRef.Key]
 			if ok {
@@ -148,18 +158,34 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 		case "tmp":
 			args = append(args, "--tmpfs", m.MountPath+":rw,exec,mode=1777,size=64m")
 		case "backups":
-			mount := i.backups + ":" + m.MountPath
+			mount := i.claims["backups"] + ":" + m.MountPath
 			if m.ReadOnly {
 				mount += ":ro"
 			}
 			args = append(args, "-v", mount)
 		}
 	}
-	args = append(append(args, names...), "--entrypoint", c.Command[0], c.Image)
-	if name == IdentityContainer {
-		args = append(args, "-c", memoryMeasured, name, c.Args[0])
-	} else {
-		args = append(append(args, c.Command[1:]...), c.Args...)
+	for _, a := range pod.HostAliases {
+		for _, host := range a.Hostnames {
+			args = append(args, "--add-host", host+":"+a.IP)
+		}
+	}
+	// The doctor is told to write its report where the kubelet reads a
+	// container's last words from: the same file.
+	if name == VerifyCheckContainer {
+		log := filepath.Join(term, "log")
+		require.NoError(i.t, os.WriteFile(log, nil, 0o666))
+		require.NoError(i.t, os.Chmod(log, 0o666))
+		args = append(args, "-v", log+":/dev/termination-log")
+	}
+	args = append(args, names...)
+	switch {
+	case name == IdentityContainer:
+		args = append(args, "--entrypoint", c.Command[0], c.Image, "-c", memoryMeasured, name, c.Args[0])
+	case len(c.Command) == 0:
+		args = append(append(args, c.Image), c.Args...)
+	default:
+		args = append(append(append(args, "--entrypoint", c.Command[0], c.Image), c.Command[1:]...), c.Args...)
 	}
 	started := time.Now()
 	out, code := docker(values, "", args...)
@@ -216,7 +242,7 @@ func (i *realInstall) killRecovered(name chan<- string) {
 		out, code := docker(nil, "", "exec", i.name+"-pg", "psql", "-U", i.secrets["zaentrum-db"]["user"], "-d", "keycloak", "-tA",
 			"-c", "SELECT username FROM user_entity WHERE username LIKE 'zaentrum-restore-%'")
 		if made := strings.TrimSpace(out); code == 0 && made != "" {
-			docker(nil, "", "kill", i.name+"-"+IdentityContainer)
+			docker(nil, "", "kill", i.name+"-"+IdentityContainer) // a Job's container, not a pod's
 			name <- made
 			return
 		}
@@ -233,15 +259,12 @@ func (i *realInstall) job(u *unstructured.Unstructured) corev1.PodSpec {
 	return job.Spec.Template.Spec
 }
 
-// The Service keycloak answers on port 80; the container's own is 8080.
-var realServer = map[string]string{"KC_SERVER": "http://keycloak:8080/auth"}
-
 func (i *realInstall) realmJob() (int, string) {
-	return i.run(i.job(find(i.t, i.objs, "Job", RealmJobName)), RealmContainer, realServer)
+	return i.run(i.job(find(i.t, i.objs, "Job", RealmJobName)), RealmContainer, nil)
 }
 
 func (i *realInstall) verifyAccount() (int, string) {
-	return i.run(i.job(find(i.t, i.objs, "Job", VerifyJobName)), VerifyAccountContainer, realServer)
+	return i.run(i.job(find(i.t, i.objs, "Job", VerifyJobName)), VerifyAccountContainer, nil)
 }
 
 // restoreJob is the pod of the restore of set.
@@ -255,34 +278,20 @@ func (i *realInstall) restoreJob(set string) corev1.PodSpec {
 	return i.job(RestoreJob(hooks))
 }
 
-// keycloak starts the platform's Keycloak and waits until it answers.
+// keycloak starts the platform's Keycloak and waits until it is ready.
 func (i *realInstall) keycloak() {
 	i.t.Helper()
-	c := typedDeployment(i.t, i.objs, "keycloak").Spec.Template.Spec.Containers[0]
-	dir := i.t.TempDir()
-	cm := find(i.t, i.objs, "ConfigMap", "keycloak-realm")
-	data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
-	for name, v := range data {
-		require.NoError(i.t, os.WriteFile(filepath.Join(dir, name), []byte(v), 0o644))
-	}
-	require.NoError(i.t, os.Chmod(dir, 0o755))
-	names, values := i.env(c, nil)
-	args := append([]string{"run", "-d", "--name", i.name + "-kc", "--network", i.name, "--network-alias", "keycloak",
-		"-v", dir + ":/opt/keycloak/data/import:ro"}, names...)
-	out, code := docker(values, "", append(append(args, c.Image), c.Args...)...)
-	require.Zero(i.t, code, out)
-	i.t.Cleanup(func() { docker(nil, "", "rm", "-f", "-v", i.name+"-kc") })
-	i.eventually(4*time.Minute, "the Keycloak", func() bool {
-		log, _ := docker(nil, "", "logs", i.name+"-kc")
-		return strings.Contains(log, "Listening on")
-	})
+	i.start("keycloak")
+	i.ready("keycloak")
 }
 
 func (i *realInstall) stopKeycloak() {
 	i.t.Helper()
-	i.out.WriteString(mustDocker(i.t, "logs", i.name+"-kc"))
-	mustDocker(i.t, "stop", i.name+"-kc")
-	mustDocker(i.t, "rm", "-v", i.name+"-kc")
+	i.out.WriteString(mustDocker(i.t, "logs", i.name+"-keycloak"))
+	mustDocker(i.t, "stop", i.name+"-keycloak")
+	mustDocker(i.t, "rm", "-v", i.name+"-keycloak")
+	// Its pod's empty volume goes with it.
+	mustDocker(i.t, "volume", "rm", i.name+"-keycloak-themes")
 }
 
 // kcadm runs the admin CLI in the running Keycloak.
@@ -292,7 +301,7 @@ func (i *realInstall) kcadm(env []string, stdin string, args ...string) (string,
 		name, _, _ := strings.Cut(e, "=")
 		names = append(names, "-e", name)
 	}
-	return docker(env, stdin, append(append(names, i.name+"-kc", "/opt/keycloak/bin/kcadm.sh"), args...)...)
+	return docker(env, stdin, append(append(names, i.name+"-keycloak", "/opt/keycloak/bin/kcadm.sh"), args...)...)
 }
 
 // signIn signs an account in and returns what kcadm says where it cannot.
@@ -321,7 +330,10 @@ func (i *realInstall) admin(stdin string, args ...string) string {
 }
 
 func realSecrets(of string) map[string]map[string]string {
+	// Stream tokens are signed with 32 bytes, in base64.
+	signing := sha256.Sum256([]byte("stream-signing-key-of-" + of))
 	return map[string]map[string]string{
+		"zaentrum-stream-signing": {"key": base64.StdEncoding.EncodeToString(signing[:])},
 		"zaentrum-db":             {"user": "zaentrum", "password": "db-password-of-" + of},
 		"zaentrum-keycloak":       {"client-secret": "manager-secret-of-" + of},
 		"zaentrum-keycloak-admin": {"username": "admin", "password": `Admin"password\of-` + of, "realm-admin-password": "First-password-of-" + of},
@@ -350,8 +362,8 @@ func with(secrets map[string]map[string]string, secret string, values map[string
 // made by the chart's backup Job, is restored into another with other Secrets
 // by the chart's restore Job. Without the Job's second step the other
 // install's jobs are locked out; with it every one of its Secrets works, the
-// first install's do not, the realm Job and the self-test's account step pass,
-// and people sign in with the password they had. It is what ADR-0020 asks to be
+// first install's do not, the realm Job and the whole self-check pass, and
+// people sign in with the password they had. It is what ADR-0020 asks to be
 // proven first.
 func TestRC13AgainstARealProvider(t *testing.T) {
 	if os.Getenv(realContainers) == "" {
@@ -362,15 +374,18 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	mustDocker(t, "volume", "create", backups)
 	t.Cleanup(func() { docker(nil, "", "volume", "rm", backups) })
 	mustDocker(t, "run", "--rm", "-v", backups+":/backups", "postgres:16-alpine", "chown", "65532:65532", "/backups")
+	// The library's files stay with their storage (ADR-0020): the second
+	// install is given the first's volume.
+	claims := map[string]string{"backups": backups, "media": volume(t, run+"-media")}
 	var out bytes.Buffer
 	old, now := realSecrets("the-old"), realSecrets("the-new")
 
-	// The first install, its people, and its set.
-	a := newRealInstall(t, run, "a", backups, &out, old)
+	// The first install, its people, its catalog, and its set.
+	a := newRealInstall(t, run, "a", claims, &out, old)
 	for _, db := range []string{"chino", "katalog", "keycloak", "portal"} {
 		mustDocker(t, "exec", a.name+"-pg", "createdb", "-U", "zaentrum", db)
 	}
-	a.keycloak()
+	a.platform()
 	// The import's passwords are older than the provider's own admin, which is
 	// made after it: what is newer, somebody chose.
 	assert.Equal(t, "2|t|t", a.sql(`SELECT count(*), bool_and(c.created_date <= m.start), bool_and(c.created_date > m.start - 60000)
@@ -379,8 +394,13 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 		WHERE r.name = 'zaentrum' AND u.username IN ('admin', 'demo')`))
 	code, _ := a.realmJob()
 	require.Zero(t, code)
-	code, _ = a.verifyAccount()
-	require.Zero(t, code)
+	a.catalogOf()
+	// chino-stream keeps the list of packaged titles for a minute: it asks
+	// anew as it starts.
+	mustDocker(t, "restart", a.name+"-chino-stream")
+	a.ready("chino-stream")
+	// The self-check passes where the set is made.
+	a.selfCheck()
 	require.Empty(t, a.signIn("master", "admin", old["zaentrum-keycloak-admin"]["password"]))
 	for _, p := range []struct{ realm, name string }{{"zaentrum", "alice"}, {"master", "nora"}} {
 		a.admin(`{"username":"`+p.name+`","enabled":true,"email":"`+p.name+`@example.org","firstName":"A","lastName":"Person"}`,
@@ -391,10 +411,10 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	code, _ = a.run(backupCron(t, a.objs).Spec.JobTemplate.Spec.Template.Spec, BackupContainer, nil)
 	require.Zero(t, code)
 	set := mustDocker(t, "run", "--rm", "-v", backups+":/backups", "postgres:16-alpine", "ls", "/backups")
-	a.stopKeycloak()
+	a.stop()
 
 	// The set in another install, without the second step.
-	b := newRealInstall(t, run, "b", backups, &out, now)
+	b := newRealInstall(t, run, "b", claims, &out, now)
 	pod := b.restoreJob(set)
 	code, message := b.run(pod, RestoreContainer, nil)
 	require.Zero(t, code, message)
@@ -404,6 +424,9 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	assert.False(t, b.clientSignsIn(now["zaentrum-keycloak"]["client-secret"]))
 	code, message = b.realmJob()
 	assert.Equal(t, 1, code, "the operator's jobs are locked out")
+	assert.Contains(t, message, "cannot sign in to the Keycloak admin API")
+	code, message = b.verifyAccount()
+	assert.Equal(t, 1, code, "and so is the self-check, at its first step")
 	assert.Contains(t, message, "cannot sign in to the Keycloak admin API")
 	b.stopKeycloak()
 
@@ -459,14 +482,14 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	assert.Empty(t, message)
 	require.Equal(t, recovered, b.sql("SELECT username FROM user_entity WHERE username LIKE 'zaentrum-restore-%'"))
 
-	// The platform starts again: its jobs run as after every restore.
-	b.keycloak()
+	// The platform starts again, every part over what was restored, and its
+	// jobs run as after every restore: the realm Job, then the self-check.
+	b.platform()
 	code, message = b.realmJob()
 	require.Zero(t, code, message)
 	assert.Contains(t, message, "zaentrum-people: set its secret")
 	assert.Contains(t, message, "removed the temporary admins a restore left: "+recovered)
-	code, message = b.verifyAccount()
-	require.Zero(t, code, message)
+	b.selfCheck()
 	for _, c := range []struct{ realm, account, secret, key string }{
 		{"master", "admin", "zaentrum-keycloak-admin", "password"},
 		{"zaentrum", "zaentrum-verify", "zaentrum-verify", "password"},
