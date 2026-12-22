@@ -89,7 +89,7 @@ func TestTheTLSConditionSaysHowTheHostsAreServed(t *testing.T) {
 		reason      string
 		says        string
 	}{
-		"plain http": {z: cr(func(*zaentrumv1alpha1.Zaentrum) {}), status: metav1.ConditionFalse, reason: "PlainHTTP", says: "phones and TVs not at all"},
+		"plain http": {z: cr(func(*zaentrumv1alpha1.Zaentrum) {}), status: metav1.ConditionFalse, reason: "PlainHTTP", says: "not a home address"},
 		"a proxy in front": {z: cr(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Identity.IssuerScheme = "https" }),
 			status: metav1.ConditionTrue, reason: "TerminatedInFront"},
 		"the OpenShift router": {z: cr(func(z *zaentrumv1alpha1.Zaentrum) {

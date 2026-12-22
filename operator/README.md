@@ -610,7 +610,8 @@ The `TLS` condition says how the hosts are served, and never moves the phase:
 | `Router` | True | no `spec.tls`; the OpenShift Routes, with the router's certificate and an https issuer |
 | `TerminatedInFront` | True | no `spec.tls`; `identity.issuerScheme: https`, TLS ends in a proxy in front |
 | `Issuing` | Unknown | cert-manager has not written the Secret yet; what cert-manager says |
-| `PlainHTTP` | False | plain http: a browser signs in only on a `localhost` name, phones and TVs not at all |
+| `HomeNetwork` | False | plain http at a home address (a private or link-local address, a `.local` name), or at a host only this machine reaches (`localhost`, `.localhost`, a loopback address) |
+| `PlainHTTP` | False | plain http at any other host: the apps refuse it; the bundled identity provider also refuses a sign-in from a device that is not on a private address |
 | `IssuerSchemeHTTP` | False | Routes serve https, but the issuer is http |
 | `SecretMissing`, `BadCertificate`, `WrongHost`, `Expired` | False | no Secret, no certificate or key in it, one for another host, one past its date |
 | `NoCertManager` | False | an `issuerRef`, and no cert-manager in the cluster |

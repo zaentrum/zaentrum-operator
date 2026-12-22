@@ -123,6 +123,36 @@ func hostnameOf(z *zaentrumv1alpha1.Zaentrum) string {
 	return "zaentrum.localhost"
 }
 
+// plainHTTP is the TLS condition's reason and sentence where the platform
+// answers over plain http at host, by the specification's Home addresses
+// (Reaching it at home). A home address is one only a home network reaches: a
+// private or link-local IP address, a name whose last part is local, or this
+// device. A name is read as it is written, never by what it resolves to.
+// bundled says the identity provider is the platform's own, which alone is
+// known to refuse a sign-in from an address that is not private.
+func plainHTTP(host string, bundled bool) (reason, msg string) {
+	name := strings.ToLower(host)
+	ip, err := netip.ParseAddr(strings.Trim(name, "[]"))
+	address := err == nil
+	last := name[strings.LastIndex(name, ".")+1:]
+	at := "address: http://" + host + ", plain http"
+	switch {
+	case last == "localhost" || address && ip.IsLoopback():
+		return "HomeNetwork", at + ". sign-in: on this machine only."
+	case last == "local" || address && (ip.IsPrivate() || ip.IsLinkLocalUnicast()):
+		return "HomeNetwork", at + ". sign-in: from the home network only."
+	}
+	msg = at + ", not a home address. apps: refuse it."
+	if bundled {
+		msg += " sign-in: refused from a device that is not on a private address."
+	}
+	// An address takes no certificate.
+	if address {
+		return "PlainHTTP", msg + " https: needs a name in spec.hostname."
+	}
+	return "PlainHTTP", msg + " certificate: none, set spec.tls."
+}
+
 // reportTLS writes the TLS condition and status.certificate. sec and issuing
 // are what platformCertificate found this pass.
 func (r *ZaentrumReconciler) reportTLS(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, sec *corev1.Secret, issuing bool) {
@@ -148,12 +178,8 @@ func (r *ZaentrumReconciler) reportTLS(ctx context.Context, z *zaentrumv1alpha1.
 			set(metav1.ConditionTrue, "TerminatedInFront", "TLS for "+host+" is terminated in front of the platform "+
 				"(identity.issuerScheme https); the platform serves no certificate of its own")
 		default:
-			advice := "give it a certificate with spec.tls"
-			if ip, err := netip.ParseAddr(host); err == nil && ip.Is4() {
-				advice = "an address takes no certificate, https needs a name in spec.hostname"
-			}
-			set(metav1.ConditionFalse, "PlainHTTP", "the platform answers over plain http at http://"+host+": a browser signs in "+
-				"only on a localhost name, phones and TVs not at all; "+advice)
+			reason, msg := plainHTTP(host, bundledIdentity(z))
+			set(metav1.ConditionFalse, reason, msg)
 		}
 		return
 	}
