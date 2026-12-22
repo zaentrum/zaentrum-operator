@@ -116,6 +116,34 @@ kc set-password -r zaentrum --username alice --new-password Alice-chose-1
 kc get "users/$aid/credentials" -r zaentrum --fields type,createdDate,userLabel --format csv --noquotes
 expect "alice signs in to the first install" 0 signin "$c" zaentrum alice Alice-chose-1
 
+say "FACTS: the mark of the provider's own admin, on an account made by hand and over an edit"
+printf '{"username":"ops","enabled":true,"attributes":{"is_temporary_admin":["true"]}}' |
+	docker exec -i -e HOME=/tmp "$c" "$kcadm" create users -r master -f - -i --config /tmp/k.config
+echo "made with the mark: exit $?"
+kc get users -r master -q username=ops -q exact=true --fields 'username,attributes(*)'
+kc add-roles -r master --uusername ops --rolename admin
+echo "the role admin: exit $?"
+kc get-roles -r master --uusername ops --fields name --format csv --noquotes
+id=$(kc get users -r master -q username=admin -q exact=true --fields id --format csv --noquotes)
+kc get "users/$id" -r master --fields 'attributes(is_temporary_admin)' --format csv --noquotes
+kc get "users/$id" -r master --fields createdTimestamp --format csv --noquotes
+kc update "users/$id" -r master -s enabled=true -s 'requiredActions=[]'
+echo "the admin edited by a merge: exit $?"
+kc get "users/$id" -r master --fields 'username,attributes(*)'
+kc update "users/$id" -r master -b '{"username":"admin","enabled":true,"firstName":"Ada","lastName":"Example","email":"ada@example.org"}'
+echo "the admin edited by a body without the mark: exit $?"
+kc get "users/$id" -r master --fields 'username,email,attributes(*)'
+kc get realms/none --fields realm
+echo "a realm that is not there: exit $?"
+id=$(kc get users -r zaentrum -q username=admin -q exact=true --fields id --format csv --noquotes)
+kc get "users/$id" -r zaentrum --fields createdTimestamp --format csv --noquotes
+echo "no creation time: exit $?"
+kc get "users/$id" -r zaentrum --fields requiredActions --format csv --noquotes
+signin "$c" zaentrum admin First-of-A-1
+echo "a one-time password that is right: exit $?"
+signin "$c" zaentrum admin Wrong-1
+echo "a one-time password that is wrong: exit $?"
+
 say "the second install, and the first one's database put into it"
 keycloak b Admin-of-B-1 manager-of-b First-of-B-1 Demo-of-B-1
 c=$run-kc-b
