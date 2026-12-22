@@ -4,6 +4,7 @@ go 1.24.0
 
 require (
 	github.com/containerd/containerd v1.7.23
+	github.com/robfig/cron/v3 v3.0.1
 	github.com/stretchr/testify v1.9.0
 	helm.sh/helm/v3 v3.16.4
 	k8s.io/api v0.31.3

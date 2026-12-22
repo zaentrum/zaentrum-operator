@@ -257,7 +257,15 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// whether the CronJob is suspended is read before the apply, as the pass
 	// finds it (backuprequest.go).
 	backupAsk := r.planBackupRequest(ctx, &z, update.hold)
+	// A zone the schedule cannot be given leaves the CronJob the schedule it
+	// has (backupzone.go); one that cannot be read defers the render.
+	zone, err := r.planBackupZone(ctx, &z)
+	if err != nil {
+		logger.Info("render deferred", "reason", err.Error())
+		return ctrl.Result{RequeueAfter: verifyRequeueAfter}, nil
+	}
 	vals := templates.NewValues(&z)
+	vals.BackupSchedule = zone.kept(&z)
 	vals.MailSecretVersion = mailSecret
 	vals.LibraryVolumes = libraryVolumes
 	vals.OpenShift = openShift
@@ -353,7 +361,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// Apply each object via server-side apply with our field manager. Set the
 	// Zaentrum as owner on namespaced resources so they GC with the CR (the
 	// cluster-scoped Namespace cannot carry a namespaced owner ref, so skip it).
-	if err := r.applyAll(ctx, &z, objs); err != nil {
+	if err := r.applyAll(ctx, &z, objs, &zone); err != nil {
 		r.setApplied(&z, metav1.ConditionFalse, "ApplyFailed", err.Error())
 		z.Status.Phase = "Error"
 		_ = r.patchStatus(ctx, &z)
@@ -395,6 +403,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		backupWaits = true
 	}
 	r.reportBackups(ctx, &z, objs, update, vals.Version)
+	r.reportBackupZone(ctx, &z, zone, renderedObject(objs, "CronJob", templates.BackupCronJobName) != nil)
 	// The volumes, measured by the chart's Jobs that mount them, the backups'
 	// after a backup: none starts while a restore runs, nor the backups' while
 	// the schedule is held for a backup (storage.go).
@@ -604,7 +613,7 @@ func (r *ZaentrumReconciler) resolveUpdate(ctx context.Context, z *zaentrumv1alp
 // Every object is labelled templates.LabelPlatform with the Zaentrum it is
 // applied for (platformLabel), in its metadata only: no pod template, no
 // selector, so nothing rolls for it.
-func (r *ZaentrumReconciler) applyAll(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, objs []*unstructured.Unstructured) error {
+func (r *ZaentrumReconciler) applyAll(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, objs []*unstructured.Unstructured, zone *backupZone) error {
 	platform := platformLabel(z)
 	for _, obj := range objs {
 		labels := obj.GetLabels()
@@ -621,10 +630,14 @@ func (r *ZaentrumReconciler) applyAll(ctx context.Context, z *zaentrumv1alpha1.Z
 				return fmt.Errorf("set owner ref on %s/%s: %w", obj.GetKind(), obj.GetName(), err)
 			}
 		}
-		if err := r.Patch(ctx, obj, client.Apply,
-			client.FieldOwner(templates.FieldManager),
-			client.ForceOwnership,
-		); err != nil {
+		apply := func() error {
+			return r.Patch(ctx, obj, client.Apply, client.FieldOwner(templates.FieldManager), client.ForceOwnership)
+		}
+		err := apply()
+		if err != nil && zone.applyAgain(obj, err) {
+			err = apply()
+		}
+		if err != nil {
 			return fmt.Errorf("server-side apply %s/%s: %w", obj.GetKind(), obj.GetName(), err)
 		}
 	}
