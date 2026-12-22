@@ -89,7 +89,7 @@ func (i *realInstall) eventually(limit time.Duration, what string, ok func() boo
 // env is a rendered container's environment with the install's Secrets and the
 // chart's ConfigMaps in it: the names for the command line, the values for
 // docker's own environment, so that no value is an argument here either.
-func (i *realInstall) env(c corev1.Container, over map[string]string) (names, values []string) {
+func (i *realInstall) env(c corev1.Container) (names, values []string) {
 	i.t.Helper()
 	set := map[string]string{}
 	add := func(name, value string) {
@@ -98,10 +98,6 @@ func (i *realInstall) env(c corev1.Container, over map[string]string) (names, va
 		values = append(values, name+"="+value)
 	}
 	for _, e := range c.Env {
-		if v, ok := over[e.Name]; ok {
-			add(e.Name, v)
-			continue
-		}
 		switch from := e.ValueFrom; {
 		case from == nil:
 			// A value names the variables before it as $(NAME), as in a pod.
@@ -131,7 +127,7 @@ func (i *realInstall) env(c corev1.Container, over map[string]string) (names, va
 // run runs one container of a pod to its end, as the pod's and its own
 // security settings and memory limit have it. It returns the exit code and the
 // termination message.
-func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]string) (int, string) {
+func (i *realInstall) run(pod corev1.PodSpec, name string) (int, string) {
 	i.t.Helper()
 	var c corev1.Container
 	for _, cc := range append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...) {
@@ -143,7 +139,7 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 	term, err := os.MkdirTemp(i.t.TempDir(), "term")
 	require.NoError(i.t, err)
 	require.NoError(i.t, os.Chmod(term, 0o777))
-	names, values := i.env(c, over)
+	names, values := i.env(c)
 	user, limit := fmt.Sprint(*pod.SecurityContext.RunAsUser), c.Resources.Limits.Memory().Value()
 	// No swap, as a node has none: with --memory alone Docker gives as much
 	// swap again, and hides a limit that is too low.
@@ -260,11 +256,11 @@ func (i *realInstall) job(u *unstructured.Unstructured) corev1.PodSpec {
 }
 
 func (i *realInstall) realmJob() (int, string) {
-	return i.run(i.job(find(i.t, i.objs, "Job", RealmJobName)), RealmContainer, nil)
+	return i.run(i.job(find(i.t, i.objs, "Job", RealmJobName)), RealmContainer)
 }
 
 func (i *realInstall) verifyAccount() (int, string) {
-	return i.run(i.job(find(i.t, i.objs, "Job", VerifyJobName)), VerifyAccountContainer, nil)
+	return i.run(i.job(find(i.t, i.objs, "Job", VerifyJobName)), VerifyAccountContainer)
 }
 
 // restoreJob is the pod of the restore of set.
@@ -408,7 +404,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 		a.admin("", "set-password", "-r", p.realm, "--username", p.name, "--new-password", "A-persons-own-1")
 	}
 	a.admin("", "add-roles", "-r", "master", "--uusername", "nora", "--rolename", "admin")
-	code, _ = a.run(backupCron(t, a.objs).Spec.JobTemplate.Spec.Template.Spec, BackupContainer, nil)
+	code, _ = a.run(backupCron(t, a.objs).Spec.JobTemplate.Spec.Template.Spec, BackupContainer)
 	require.Zero(t, code)
 	set := mustDocker(t, "run", "--rm", "-v", backups+":/backups", "postgres:16-alpine", "ls", "/backups")
 	a.stop()
@@ -416,7 +412,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	// The set in another install, without the second step.
 	b := newRealInstall(t, run, "b", claims, &out, now)
 	pod := b.restoreJob(set)
-	code, message := b.run(pod, RestoreContainer, nil)
+	code, message := b.run(pod, RestoreContainer)
 	require.Zero(t, code, message)
 	b.keycloak()
 	assert.Contains(t, b.signIn("master", "admin", now["zaentrum-keycloak-admin"]["password"]), "Invalid user credentials",
@@ -437,7 +433,7 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	b.sql("UPDATE realm SET password_policy = 'length(60)' WHERE name = 'zaentrum'")
 	b.secrets = with(now, "zaentrum-demo-user", nil)
 	delete(b.secrets, "zaentrum-demo-user")
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	require.Zero(t, code, message)
 	const refused = ", which keeps the password of the set: the realm's password policy refuses this install's: " +
 		"Invalid password: minimum length 60. [invalidPasswordMinLengthMessage]"
@@ -448,34 +444,34 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	b.secrets = now
 
 	// Then as every set, and once more: it changes nothing then.
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	require.Zero(t, code, message)
 	assert.Equal(t, "the identity provider is in step: set the password of zaentrum-verify, set the password of demo, set the password of admin", message)
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	require.Zero(t, code, message)
 	assert.Equal(t, "the identity provider is in step", message)
 
 	// A person's account of the name this install's Secret has is not taken.
 	b.secrets = with(now, "zaentrum-keycloak-admin", map[string]string{"username": "nora"})
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	assert.Equal(t, 1, code)
 	assert.Equal(t, "the realm master of the set holds an account nora that is not marked as the provider's own admin, and it was left as it is: "+
 		"name another username in Secret zaentrum-keycloak-admin", message)
 	// One the set lacks is made, and is the provider's own from then on.
 	b.secrets = with(now, "zaentrum-keycloak-admin", map[string]string{"username": "ops"})
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	require.Zero(t, code, message)
 	const kept = "; left as the set has it: the realm master's admin admin, which keeps the password of the set"
 	assert.Equal(t, "the identity provider is in step: made the realm master's admin ops"+kept, message)
 	b.secrets = with(now, "zaentrum-keycloak-admin", map[string]string{"username": "ops", "password": "Another-password-1"})
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	require.Zero(t, code, message)
 	assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin ops"+kept, message)
 	// A step that is killed says nothing, and leaves its admin.
 	b.secrets = now
 	left := make(chan string, 1)
 	go b.killRecovered(left)
-	code, message = b.run(pod, IdentityContainer, nil)
+	code, message = b.run(pod, IdentityContainer)
 	recovered := <-left
 	require.Regexp(t, "^zaentrum-restore-[0-9a-f]{16}$", recovered)
 	assert.Equal(t, 137, code)
@@ -522,14 +518,17 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	assert.True(t, marked(), "after a write that leaves the attributes out")
 	b.stopKeycloak()
 
+	// out holds what the Jobs run here printed and left as their message, and
+	// the identity provider's log; not the other services' logs.
+	const where = " is in no log or message of a Job, nor in the identity provider's log (the other services' logs are not read)"
 	for _, secrets := range []map[string]map[string]string{old, now} {
 		for name, data := range secrets {
 			for key, v := range data {
 				if key != "user" && key != "username" {
-					assert.NotContains(t, out.String(), v, "%s of Secret %s is in no log and no message", key, name)
+					assert.NotContains(t, out.String(), v, "%s of Secret %s"+where, key, name)
 				}
 			}
 		}
 	}
-	assert.NotContains(t, out.String(), "Another-password-1")
+	assert.NotContains(t, out.String(), "Another-password-1", "the password set here"+where)
 }

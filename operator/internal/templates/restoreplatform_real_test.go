@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -269,7 +270,7 @@ func (i *realInstall) podArgs(pod corev1.PodSpec, c corev1.Container, vols map[s
 		}
 		args = append(args, "-v", mount)
 	}
-	names, values := i.env(c, nil)
+	names, values := i.env(c)
 	args = append(args, names...)
 	command = append([]string{c.Image}, c.Args...)
 	if len(c.Command) > 0 {
@@ -303,6 +304,13 @@ func (i *realInstall) start(name string) {
 		"--restart", "on-failure"}, args...)
 	out, code := docker(values, "", append(args, command...)...)
 	require.Zero(i.t, code, "%s: %s", name, out)
+	// latest is another image another day: the log says which one ran.
+	for _, c := range append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...) {
+		if strings.HasSuffix(c.Image, ":latest") {
+			i.t.Logf("%s of %s runs %s: %s", c.Name, name, c.Image,
+				mustDocker(i.t, "image", "inspect", "-f", `{{join .RepoDigests " "}}`, c.Image))
+		}
+	}
 	i.t.Cleanup(func() { docker(nil, "", "rm", "-f", "-v", container) })
 	// Cleanups run last first: this one reads the log before the one above
 	// takes the container away.
@@ -367,6 +375,12 @@ func (i *realInstall) platform() {
 	}
 	for _, name := range append([]string{"valkey", "kafka"}, rest...) {
 		i.ready(name)
+	}
+	// chino-stream asks katalog-api for the packaged titles as it starts, and
+	// keeps the answer: started again now, it asks a katalog-api that is ready.
+	if slices.Contains(rest, "chino-stream") {
+		mustDocker(i.t, "restart", i.name+"-chino-stream")
+		i.ready("chino-stream")
 	}
 	i.t.Logf("%s: the platform is ready after %s: keycloak, valkey, kafka, %s", i.name, time.Since(started).Round(time.Second), strings.Join(rest, ", "))
 }
@@ -449,7 +463,7 @@ func (i *realInstall) selfCheck() {
 	require.Zero(i.t, code, message)
 
 	job := i.job(find(i.t, i.objs, "Job", VerifyJobName))
-	code, message = i.run(job, VerifyCheckContainer, nil)
+	code, message = i.run(job, VerifyCheckContainer)
 	var report struct {
 		Failed int `json:"failed"`
 		Checks []struct {
