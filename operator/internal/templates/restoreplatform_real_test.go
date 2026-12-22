@@ -426,12 +426,14 @@ INSERT INTO com_nalet_katalog_playbackassets (id, item_id, path, isprimary, kind
 }
 
 // selfCheckSteps are the checks of `zae doctor --sign-in` that have something
-// to check on this platform, each of which has to pass.
+// to check on this platform, each of which has to pass. It opens the portal and
+// the apps of its account's launchpad: an account that is no administrator is
+// offered chino alone, so the two apps that manage the catalog are not opened.
 var selfCheckSteps = []string{
 	"routes", "oidc issuer", "image registry", "capability discovery",
 	"sign-in", "chino-api: config", "sign-in: issuer", "sign-in: authorization", "sign-in: login form",
 	"sign-in: callback", "sign-in: token exchange", "sign-in: id token", "sign-in: access token",
-	"portal: launchpad", "app /portal/", "app /chino/", "app /katalog/", "app /katalog-manage/",
+	"portal: launchpad", "app /portal/", "app /chino/",
 	"chino-api: items", "chino-api: item detail", "chino-api: poster", "chino-api: people search",
 	"chino-api: person", "chino-api: portrait", "chino-api: playback",
 	"katalog-manager: graphql",
