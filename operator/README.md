@@ -685,7 +685,8 @@ restore reads none of it into the install: it changes no setting.
 **Time zone.** `timeZone` is a name of the time zone database, such as
 `Europe/Zurich` or `UTC`, written to the CronJob (`backup.timeZone` under plain
 Helm): the schedule then runs at that zone's time, summer time included. A time
-that the change to summer time skips is not run that night. Without the field
+that the change to summer time skips is not run that night, and a once-a-day time
+in the hour that the change back repeats runs twice. Without the field
 the CronJob is as before and the schedule is read in the time zone of the
 cluster's controller manager, which nothing reports.
 
@@ -706,7 +707,10 @@ a zone beside a schedule that names one itself (`TZ=`, `CRON_TZ=`), and says
 why in `status.backup.timeZoneRefused`. The CronJob then keeps the schedule and
 zone it has, a schedule changed at the same time included; where there is no
 CronJob yet, it is made with `schedule` and no zone. A name that the cluster's
-own database does not hold is refused the same way, with the cluster's words.
+own database does not hold is refused the same way, with the cluster's words. A
+`schedule` that names a zone itself is one the cluster takes in no new CronJob:
+with none yet, the apply fails and the `Applied` condition says to name the zone
+in `timeZone`.
 
 CronJobs take a time zone since Kubernetes 1.25 by default, and for good since
 1.27, the oldest the operator's bundle installs on. A cluster without the field

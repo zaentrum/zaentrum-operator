@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,8 +61,9 @@ func TestTheBackupScheduleIsReadInItsZone(t *testing.T) {
 }
 
 // The next run is at the zone's time on both sides of a change to summer time:
-// midnight in Zurich is 22:00 UTC in summer and 23:00 UTC in winter, and a
-// time the change skips is not run that night.
+// midnight in Zurich is 22:00 UTC in summer and 23:00 UTC in winter, a time the
+// change skips is not run that night, and one in the hour that comes twice in
+// autumn is due both times.
 func TestTheNextRunFollowsSummerTime(t *testing.T) {
 	for name, c := range map[string]struct {
 		schedule, now, next string
@@ -72,6 +74,8 @@ func TestTheNextRunFollowsSummerTime(t *testing.T) {
 		"03:30 the day before the change":   {"30 3 * * *", "2027-03-27T00:00:00Z", "2027-03-27T02:30:00Z"},
 		"03:30 the day of the change":       {"30 3 * * *", "2027-03-27T12:00:00Z", "2027-03-28T01:30:00Z"},
 		"02:30, which the change skips":     {"30 2 * * *", "2027-03-27T12:00:00Z", "2027-03-29T00:30:00Z"},
+		"02:30, the first time in autumn":   {"30 2 * * *", "2026-10-24T12:00:00Z", "2026-10-25T00:30:00Z"},
+		"02:30, the second time that night": {"30 2 * * *", "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z"},
 	} {
 		now, err := time.Parse(time.RFC3339, c.now)
 		require.NoError(t, err)
@@ -104,6 +108,8 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 		"Europe/Zurichh": `spec.backup.timeZone "Europe/Zurichh" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
 		"Local":          `spec.backup.timeZone "Local" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
 		"../Europe":      `spec.backup.timeZone "../Europe" is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
+		// Quoted as written: the blanks are what is wrong with it.
+		" Europe/Zurich ": `spec.backup.timeZone " Europe/Zurich " is not a name of the time zone database, such as Europe/Zurich; the CronJob keeps the schedule it has`,
 	} {
 		e.change(func(z *zaentrumv1alpha1.Zaentrum) {
 			z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = zone, "0 3 * * *"
@@ -122,13 +128,15 @@ func TestAZoneThatDoesNotExistLeavesTheScheduleAsItWas(t *testing.T) {
 	}
 
 	// Kubernetes refuses a schedule that names a zone beside the field.
-	e.change(func(z *zaentrumv1alpha1.Zaentrum) {
-		z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = "Asia/Tokyo", "CRON_TZ=UTC 0 3 * * *"
-	})
-	e.reconcile()
-	assert.Equal(t, "@daily", e.cron().Spec.Schedule)
-	assert.Equal(t, "spec.backup.schedule names a zone itself (TZ=), which leaves no place for spec.backup.timeZone Asia/Tokyo; "+
-		"the CronJob keeps the schedule it has", e.zaentrum().Status.Backup.TimeZoneRefused)
+	for _, schedule := range []string{"CRON_TZ=UTC 0 3 * * *", "TZ=UTC 0 3 * * *"} {
+		e.change(func(z *zaentrumv1alpha1.Zaentrum) {
+			z.Spec.Backup.TimeZone, z.Spec.Backup.Schedule = "Asia/Tokyo", schedule
+		})
+		e.reconcile()
+		assert.Equal(t, "@daily", e.cron().Spec.Schedule, schedule)
+		assert.Equal(t, "spec.backup.schedule names a zone itself (TZ=), which leaves no place for spec.backup.timeZone Asia/Tokyo; "+
+			"the CronJob keeps the schedule it has", e.zaentrum().Status.Backup.TimeZoneRefused, schedule)
+	}
 
 	e.change(func(z *zaentrumv1alpha1.Zaentrum) { z.Spec.Backup.Schedule = "0 3 * * *" })
 	e.reconcile()
@@ -156,6 +164,32 @@ func TestANewInstallWithABadZoneStillBacksUp(t *testing.T) {
 	e.reconcile()
 	if b := e.zaentrum().Status.Backup; b != nil {
 		assert.Empty(t, b.TimeZoneRefused, "there is no schedule to say it of")
+	}
+}
+
+// The cluster takes a schedule that names a zone itself in no new CronJob: its
+// refusal is worded with where the zone belongs. Another refusal of a schedule
+// stays as the cluster words it.
+func TestANewScheduleThatNamesItsZoneIsRefused(t *testing.T) {
+	const named = "spec.backup.schedule names a zone itself (TZ=), which the cluster takes in no new CronJob: " +
+		"write the schedule without it and name the zone in spec.backup.timeZone: "
+	for schedule, worded := range map[string]bool{"TZ=UTC 0 3 * * *": true, "CRON_TZ=UTC 0 3 * * *": true, "at midnight": false} {
+		z := verifyCR()
+		z.Spec.Backup.Schedule = schedule
+		e := newPlatformEnv(t, z, nil)
+		e.onApply(func(*unstructured.Unstructured) error {
+			return errors.New(`CronJob.batch "zaentrum-backup" is invalid: spec.schedule: Invalid value`)
+		})
+		_, err := e.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: e.key})
+		require.Error(t, err, schedule)
+		applied := meta.FindStatusCondition(e.zaentrum().Status.Conditions, condTypeApplied)
+		require.NotNil(t, applied, schedule)
+		if worded {
+			assert.Contains(t, applied.Message, named, schedule)
+		} else {
+			assert.NotContains(t, applied.Message, "names a zone itself", schedule)
+		}
+		assert.Contains(t, applied.Message, "spec.schedule: Invalid value", schedule)
 	}
 }
 

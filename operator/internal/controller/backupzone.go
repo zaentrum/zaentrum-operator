@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	// The time zone database in the binary, for an image without one: a name
-	// is checked, and the next run computed, the same wherever it runs.
-	_ "time/tzdata"
 
 	"github.com/robfig/cron/v3"
 	batchv1 "k8s.io/api/batch/v1"
@@ -65,7 +62,11 @@ func (r *ZaentrumReconciler) planBackupZone(ctx context.Context, z *zaentrumv1al
 
 // zoneRefusal is why the zone cannot be written to the CronJob, or "".
 func zoneRefusal(zone, schedule string) string {
-	name := clip(zone, 64)
+	// The name as it is written, its blanks with it: they may be what is wrong.
+	name := zone
+	if r := []rune(zone); len(r) > 64 {
+		name = string(r[:63]) + "…"
+	}
 	// "Local" loads, and names whatever zone the reader is in.
 	if _, err := time.LoadLocation(zone); err != nil || strings.EqualFold(zone, "Local") {
 		return fmt.Sprintf("spec.backup.timeZone %q is not a name of the time zone database, such as Europe/Zurich", name)
@@ -128,33 +129,41 @@ func (p *backupZone) applyAgain(obj *unstructured.Unstructured, err error) bool 
 	return true
 }
 
+// namedInSchedule words the cluster's refusal of a schedule that names a zone
+// itself (TZ=, CRON_TZ=), which it takes in no new CronJob; any other error
+// stays as it is.
+func namedInSchedule(obj *unstructured.Unstructured, err error) error {
+	if obj.GetKind() != "CronJob" || obj.GetName() != templates.BackupCronJobName || !strings.Contains(err.Error(), "spec.schedule") {
+		return err
+	}
+	if schedule, _, _ := unstructured.NestedString(obj.Object, "spec", "schedule"); !strings.Contains(schedule, "TZ=") {
+		return err
+	}
+	return fmt.Errorf("spec.backup.schedule names a zone itself (TZ=), which the cluster takes in no new CronJob: "+
+		"write the schedule without it and name the zone in spec.backup.timeZone: %w", err)
+}
+
 // reportBackupZone writes into status.backup, once the CronJob is applied and
 // its runs are read, the zone it holds, when its schedule is next due there,
-// and why that is not the zone asked for. on says the platform makes backups.
-// A CronJob that cannot be read leaves the three as they are.
-func (r *ZaentrumReconciler) reportBackupZone(ctx context.Context, z *zaentrumv1alpha1.Zaentrum, zone backupZone, on bool) {
+// and why that is not the zone asked for. applied is the CronJob as the apply
+// left it, the cluster's answer; nil where the platform makes no backups.
+func (r *ZaentrumReconciler) reportBackupZone(z *zaentrumv1alpha1.Zaentrum, zone backupZone, applied *unstructured.Unstructured) {
 	b := z.Status.Backup
 	if b == nil {
 		return
 	}
-	var cron *batchv1.CronJob
-	if on {
-		var err error
-		if cron, err = r.backupCronJob(ctx, z); err != nil {
-			return
-		}
-	}
-	if cron == nil {
+	if applied == nil {
 		b.TimeZone, b.NextRun, b.TimeZoneRefused = "", nil, ""
 		return
 	}
-	b.TimeZone = zoneOf(cron)
+	schedule, _, _ := unstructured.NestedString(applied.Object, "spec", "schedule")
+	b.TimeZone, _, _ = unstructured.NestedString(applied.Object, "spec", "timeZone")
 	b.TimeZoneRefused = zone.refused
 	// Kubernetes 1.24 with its default settings drops the field without a word.
 	if zone.asked != "" && zone.refused == "" && b.TimeZone == "" {
 		b.TimeZoneRefused = zoneNotTaken
 	}
-	b.NextRun = nextRun(cron.Spec.Schedule, b.TimeZone, r.now().Time)
+	b.NextRun = nextRun(schedule, b.TimeZone, r.now().Time)
 }
 
 // nextRun is when a schedule read in zone is next due after now, computed as

@@ -403,7 +403,7 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		backupWaits = true
 	}
 	r.reportBackups(ctx, &z, objs, update, vals.Version)
-	r.reportBackupZone(ctx, &z, zone, renderedObject(objs, "CronJob", templates.BackupCronJobName) != nil)
+	r.reportBackupZone(&z, zone, renderedObject(objs, "CronJob", templates.BackupCronJobName))
 	// The volumes, measured by the chart's Jobs that mount them, the backups'
 	// after a backup: none starts while a restore runs, nor the backups' while
 	// the schedule is held for a backup (storage.go).
@@ -638,7 +638,7 @@ func (r *ZaentrumReconciler) applyAll(ctx context.Context, z *zaentrumv1alpha1.Z
 			err = apply()
 		}
 		if err != nil {
-			return fmt.Errorf("server-side apply %s/%s: %w", obj.GetKind(), obj.GetName(), err)
+			return fmt.Errorf("server-side apply %s/%s: %w", obj.GetKind(), obj.GetName(), namedInSchedule(obj, err))
 		}
 	}
 	return nil
