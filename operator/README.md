@@ -621,7 +621,8 @@ The `TLS` condition says how the hosts are served, and never moves the phase:
 spec:
   backup:
     enabled: true          # unset: on wherever the bundled Postgres is on a claim
-    schedule: "@daily"     # a CronJob schedule, the controller manager's time zone
+    schedule: "@daily"     # a CronJob schedule, read in timeZone
+    timeZone: Europe/Zurich  # unset: the time zone of the cluster's controller manager
     retention: 7           # dumps kept, newest first
     size: 5Gi              # the claim backups, ReadWriteOnce
     className: ""          # empty: the Postgres's StorageClass
@@ -680,6 +681,37 @@ a password that holds a comma or a slash makes it, is written as
 ConfigMap `zaentrum-backup`, which the backup's Job mounts; without it, as under
 plain Helm, the set is made without `backup.json` and the Job's log says so. A
 restore reads none of it into the install: it changes no setting.
+
+**Time zone.** `timeZone` is a name of the time zone database, such as
+`Europe/Zurich` or `UTC`, written to the CronJob (`backup.timeZone` under plain
+Helm): the schedule then runs at that zone's time, summer time included. A time
+that the change to summer time skips is not run that night. Without the field
+the CronJob is as before and the schedule is read in the time zone of the
+cluster's controller manager, which nothing reports.
+
+```yaml
+status:
+  backup:
+    timeZone: Europe/Zurich        # as the CronJob holds it
+    nextRun: 2026-10-04T22:00:00Z  # when the schedule is next due, in UTC
+    # timeZoneRefused: …           # why spec.backup.timeZone is not the zone above
+```
+
+`nextRun` is reported where `timeZone` is, computed as the CronJob's controller
+computes it; an `@every` schedule has none. It is the schedule's time also while
+a backup asked for or a restore holds the schedule.
+
+The operator refuses a name the time zone database does not hold, `Local`, and
+a zone beside a schedule that names one itself (`TZ=`, `CRON_TZ=`), and says
+why in `status.backup.timeZoneRefused`. The CronJob then keeps the schedule and
+zone it has, a schedule changed at the same time included; where there is no
+CronJob yet, it is made with `schedule` and no zone. A name that the cluster's
+own database does not hold is refused the same way, with the cluster's words.
+
+CronJobs take a time zone since Kubernetes 1.25 by default, and for good since
+1.27, the oldest the operator's bundle installs on. A cluster without the field
+drops or refuses it: the schedule is applied without a zone, and
+`timeZoneRefused` says so.
 
 Backups are on by default wherever the bundled Postgres keeps its data on a
 claim — every new install — and off where it still runs on an `emptyDir`
