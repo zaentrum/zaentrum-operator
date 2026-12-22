@@ -74,8 +74,9 @@ func fakeKcadm(dir string, args []string, stdin io.Reader, stdout, stderr io.Wri
 	if len(args) >= 2 && args[0] == "config" && args[1] == "credentials" {
 		return 0
 	}
+	inMaster := len(args) >= 2 && value(args, "-r") == "master" && (args[1] == "users" || strings.HasPrefix(args[1], "users/"))
 	inRealm := len(args) >= 2 && (args[1] == "clients" || strings.HasPrefix(args[1], "clients/") || args[1] == "users/profile")
-	if len(args) < 2 || !strings.HasPrefix(args[1], "realms/") && !inRealm {
+	if len(args) < 2 || !strings.HasPrefix(args[1], "realms/") && !inRealm && !inMaster {
 		fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
 		return 2
 	}
@@ -90,6 +91,33 @@ func fakeKcadm(dir string, args []string, stdin io.Reader, stdout, stderr io.Wri
 		}
 		fmt.Fprintln(stderr, strings.ReplaceAll(why, "{body}", string(body)))
 		return 1
+	}
+	if inMaster {
+		// The accounts of the realm master, <dir>/master.json: looked for by a
+		// part of the name, "id,username" a line, and deleted by id.
+		var users []string
+		loadJSON(dir, "master.json", &users)
+		if args[0] == "get" && value(args, "--fields") == "id,username" && value(args, "--format") == "csv" && has(args, "--noquotes") {
+			for _, name := range users {
+				if strings.Contains(name, strings.TrimPrefix(value(args, "-q"), "username=")) {
+					fmt.Fprintf(stdout, "id-of-%s,%s\n", name, name)
+				}
+			}
+			return 0
+		}
+		if id, ok := strings.CutPrefix(args[1], "users/id-of-"); ok && args[0] == "delete" {
+			kept := []string{}
+			for _, name := range users {
+				if name != id {
+					kept = append(kept, name)
+				}
+			}
+			saveJSON(dir, "master.json", kept)
+			appendLine(dir, "writes.log", "delete "+id)
+			return 0
+		}
+		fmt.Fprintf(stderr, "the stand-in kcadm does not answer %q\n", args)
+		return 2
 	}
 	if inRealm {
 		return fakeKcadmInRealm(dir, args, body, stdout, stderr)
@@ -529,6 +557,9 @@ func scriptPart(t *testing.T, name string) string {
 	case "kc":
 		start = index(0, "kc() ")
 		end = start + 1
+	case "recovered":
+		start = index(0, "# What a restore's recovery made")
+		end = index(start+1, "# keep_settings makes")
 	case "mail":
 		start = index(0, "# The realm's mail settings: the platform's mail server, or none.")
 		end = index(start+1, "# The realm's password reset follows", `demo=""`)

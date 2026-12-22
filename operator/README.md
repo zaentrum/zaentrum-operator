@@ -982,8 +982,20 @@ The operator then:
    it, fails the restore, and the message says to name another username in
    Secret `zaentrum-keycloak-admin`; for a `demo` or `zaentrum-verify` a person made,
    and for a `demo` with another password, the message says that it was left.
-   Where the set's own admin has another username than this install's, it
-   keeps its password: remove it in Keycloak's console if nobody needs it;
+
+   Nor does the step change a password it cannot: the message names each account
+   that **keeps the password of the set**, which whoever knows it can go on
+   using. That is Keycloak's own admin of another username than this install's
+   (remove it in Keycloak's console if nobody needs it), an account of the table
+   whose Secret holds no password here, and `zaentrum-verify`, `demo` or `admin`
+   where the realm's password policy refuses this install's, with the policy's
+   reason. A policy the password of Keycloak's own admin does not meet fails the
+   restore, as the operator's jobs sign in with it.
+
+   A step that is killed can't remove its temporary admin, named
+   `zaentrum-restore-` and 16 hexadecimal digits, whose password was only ever in
+   that pod. The realm Job removes every account of the realm `master` of exactly
+   that form, and says so;
 5. reads the result — `Succeeded`, `Refused` (nothing was changed) or
    `Failed` (one database may already be restored, or all of them and Keycloak
    is not in step: the message says which; restore again) — and starts the
@@ -1274,6 +1286,9 @@ password `${DEMO_USER_PASSWORD}`, the placeholder itself. If `demo` still
 signs in with it, it gets the Secret's password (the operator makes the Secret
 unless secrets are external), or is disabled where there is none. A `demo`
 user with a password of its own is left alone.
+
+It also removes a temporary admin a restore left in Keycloak's realm `master`
+([Restoring](#backups-of-the-bundled-postgres-specbackup), step 4).
 
 ### People, and their rights
 

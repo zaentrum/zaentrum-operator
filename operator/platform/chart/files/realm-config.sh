@@ -4,9 +4,10 @@
 # install whose realm is older still has whatever was imported then — redirect
 # URIs that allowed any site, say. This runs as the realm Job
 # (templates/realm.yaml), from the same Keycloak image the platform runs, after
-# every install and upgrade that changes what it sets.
+# every install and upgrade that changes what it sets, and after every restore.
 #
-# For each client in REALM_CLIENTS it sets exactly the redirect URIs, web
+# First it removes from the realm master a temporary admin that a restore left
+# there. Then, for each client in REALM_CLIENTS it sets exactly the redirect URIs, web
 # origins and post-logout redirect URIs the chart derived from the platform's
 # own origins (z.realmClients), and how the client signs people in as the realm
 # import has it: a public client, the flows it allows — the TV apps' client the
@@ -227,6 +228,25 @@ until kc config credentials --server "$KC_SERVER" --realm master --user "$KC_ADM
 	fi
 	sleep 5
 done
+
+# What a restore's recovery made. The restore Job's second step
+# (files/restore-identity.sh) makes a temporary admin in the realm master and
+# removes it; a step that was killed could not. First of all, so that nothing
+# that fails below keeps such an admin. The accounts of exactly that name go
+# and no other: zaentrum-restore- and 16 hexadecimal digits, which stand one by
+# one here as a range is the locale's.
+recovered="" removed=()
+temporary='^zaentrum-restore-[0123456789abcdef]{16}$'
+rows=$(kc get users -r master -q username=zaentrum-restore- --fields id,username --format csv --noquotes) ||
+	fail "cannot look up a restore's temporary admins in the realm master: $(why)"
+while IFS=, read -r id name; do
+	[[ $name =~ $temporary ]] || continue
+	kc delete "users/$id" -r master ||
+		fail "cannot remove the temporary admin $name of the realm master: $(why)"
+	removed+=("$name")
+	echo "realm-config: removed the temporary admin $name, which a restore left in the realm master"
+done <<<"$rows"
+[ ${#removed[@]} -eq 0 ] || recovered="removed the temporary admins a restore left: ${removed[*]}"
 
 # keep_settings makes the client $1 (id $2) sign people in as the settings $3
 # say: space-separated name=value, a client field or, with a dot in its name,
@@ -800,5 +820,6 @@ done
 [ -z "$reset" ] || summary+="${summary:+; }$reset"
 [ -z "$demo" ] || summary+="${summary:+; }$demo"
 [ -z "$console" ] || summary+="${summary:+; }$console"
+[ -z "$recovered" ] || summary+="${summary:+; }$recovered"
 echo "realm-config: $summary"
 printf '%s' "$summary" >"$termlog" 2>/dev/null || true

@@ -92,13 +92,15 @@ in `operator/platform/chart/values-demo.yaml`
 - Part of the chart's scripts in `operator/platform/chart/files/`, and the Keycloak theme.
   `postgres-backup.sh`, `postgres-restore.sh`, `postgres-migrate.sh` and `measure-volume.sh`
   run whole, with bash, against stand-ins for the Postgres tools and `stat`. Of
-  `realm-config.sh`, the steps for the mail settings, the password reset, a person's rights
-  and the audience run against a stand-in for Keycloak's command-line tool, `kcadm`
+  `realm-config.sh`, the steps for the mail settings, the password reset, a person's rights,
+  the audience and a temporary admin a restore left run against a stand-in for Keycloak's command-line tool, `kcadm`
   (`internal/templates/kcadm_test.go`); its other steps (the clients' redirects and flows,
   the people client, `VERIFY_PROFILE`, the password policy, the demo user, where the admin
   console signs in) and `verify-account.sh` are checked as rendered into their Jobs and
   never run.
-- A restore into another install outside `ci.yml`'s `restore-identity` job. There
+- A restore into another install outside `ci.yml`'s `restore-identity` job, which a pull
+  request runs only where it touches the chart, `internal/templates`, the Go modules or
+  `ci.yml`, and `main` always. There
   `TestRC13AgainstARealProvider` (`internal/templates`) runs the chart's own backup, restore,
   realm and self-test account containers against the bundled Keycloak and Postgres with
   Docker; elsewhere it is skipped unless `ZAENTRUM_TEST_CONTAINERS=1`, and

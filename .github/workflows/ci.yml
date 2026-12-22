@@ -37,10 +37,32 @@ jobs:
       - name: the appliance's manifests, as a render makes them
         run: ./deploy/allinone/build.sh render && git diff --exit-code -- deploy/allinone/manifests
 
+  # Whether a pull request touches what restore-identity runs. The filter is
+  # read on a pull request alone, as in build-images.yml: main runs it always.
+  restore-paths:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.filter.outputs.restore }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            restore:
+              - 'operator/platform/chart/**'
+              - 'operator/internal/templates/**'
+              - 'operator/go.mod'
+              - 'operator/go.sum'
+              - '.github/workflows/ci.yml'
+
   # One install's set restored into another with other Secrets, with the
   # chart's own containers: the bundled Keycloak and Postgres, for real, which
-  # the operator job's tests stand in for.
+  # the operator job's tests stand in for. It takes ten minutes and more.
   restore-identity:
+    needs: restore-paths
+    if: github.event_name != 'pull_request' || needs.restore-paths.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

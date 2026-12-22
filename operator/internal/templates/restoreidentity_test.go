@@ -39,17 +39,22 @@ import (
 //   - a sign-in with a wrong password, or with a right one that has to be
 //     changed first, is refused with the provider's words, and a wrong one is
 //     counted;
+//   - a password the realm's policy refuses is answered with the policy's
+//     message and its key;
 //   - the mark is shown of accounts that are looked for, and not of one read by
 //     its id;
 //   - an account the realm import made has no creation time; a new password
 //     has a new date and no label.
 //
-// Each call's arguments go to calls.log, and each write to writes.log. idpFail
-// has the calls that hold its text fail, saying idpWhy.
+// Each call's arguments go to calls.log, each write to writes.log, and the heap
+// a recovery is given beside a provider that runs to beside.log. idpFail has
+// the calls that hold its text fail, saying idpWhy; with idpDies the recovery
+// fails once it has made its admin.
 const (
 	idpDir  = "ZAENTRUM_TEST_IDENTITY"
 	idpFail = "ZAENTRUM_TEST_IDENTITY_FAIL"
 	idpWhy  = "ZAENTRUM_TEST_IDENTITY_WHY"
+	idpDies = "ZAENTRUM_TEST_IDENTITY_DIES"
 
 	idpFirstStart = int64(1_700_000_000_000)
 	idpNow        = int64(1_800_000_000_000)
@@ -77,6 +82,8 @@ type idpState struct {
 	Users   []*idpUser
 	Realms  []string
 	Clients map[string]string // the secret of each client of the realm zaentrum
+	// MinLength is the password policy of the realm zaentrum.
+	MinLength int
 }
 
 func (s *idpState) user(realm, name string) *idpUser {
@@ -116,6 +123,9 @@ func fakeProvider(dir string, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "the stand-in kc.sh does not take %q\n", args)
 			return 2
 		}
+		if _, err := os.Stat(filepath.Join(dir, "running")); err == nil {
+			appendLine(dir, "beside.log", "heap "+os.Getenv("JAVA_OPTS_KC_HEAP"))
+		}
 		var s idpState
 		loadJSON(dir, "idp.json", &s)
 		if s.user("master", name) != nil || os.Getenv("ZAENTRUM_TEST_IDENTITY_NONE") != "" {
@@ -126,6 +136,9 @@ func fakeProvider(dir string, args []string, stdout, stderr io.Writer) int {
 			Created: idpNow, PasswordDate: idpNow, Marked: true, Admin: true})
 		saveJSON(dir, "idp.json", s)
 		appendLine(dir, "writes.log", "recovery "+name)
+		if os.Getenv(idpDies) != "" {
+			return 137
+		}
 		return 0
 	case "start":
 		stop := make(chan os.Signal, 1)
@@ -235,7 +248,8 @@ func fakeProviderAdmin(dir string, args []string, stdin io.Reader, stdout, stder
 				}
 				fmt.Fprintf(stdout, "[ {\n  \"id\" : %q,\n  \"username\" : %q,%s\n  \"enabled\" : %v\n} ]", u.ID, u.Username, attributes, !u.Disabled)
 			} else if ok {
-				fmt.Fprintln(stdout, map[string]string{"id": u.ID, "id,username": u.ID + "," + u.Username, "createdTimestamp": num(u.Created)}[fields])
+				fmt.Fprintln(stdout, map[string]string{"id": u.ID, "id,username": u.ID + "," + u.Username, "createdTimestamp": num(u.Created),
+					"createdTimestamp,username": num(u.Created) + "," + u.Username}[fields])
 			}
 		}
 		return 0
@@ -259,6 +273,9 @@ func fakeProviderAdmin(dir string, args []string, stdin io.Reader, stdout, stder
 		}
 		if err := json.Unmarshal(body, &c); err != nil || c.Type != "password" {
 			return refuse("Failed to parse JSON")
+		}
+		if realm == "zaentrum" && len(c.Value) < s.MinLength {
+			return refuse(fmt.Sprintf("Invalid password: minimum length %d. [invalidPasswordMinLengthMessage]", s.MinLength))
 		}
 		u.Password, u.PasswordDate, u.Label = c.Value, idpNow, ""
 		if c.Temporary {
@@ -377,7 +394,7 @@ func (r *idpRun) change(f func(*idpState)) {
 // started has stopped, and a run that ended well left no temporary admin.
 func (r *idpRun) run(env ...string) *idpRun {
 	r.t.Helper()
-	for _, log := range []string{"calls.log", "writes.log", "termlog"} {
+	for _, log := range []string{"calls.log", "writes.log", "beside.log", "termlog"} {
 		_ = os.Remove(filepath.Join(r.dir, log))
 	}
 	cmd := exec.Command("bash", "-c", chartFile(r.t, "files/restore-identity.sh"))
@@ -522,8 +539,12 @@ func TestRC13APersonsAccountIsNotTakenOver(t *testing.T) {
 		change func(*idpUser)
 		left   string
 	}{
-		"made by a person":                  {func(u *idpUser) { u.Created = idpFirstStart + 5 }, "demo, not the platform's own"},
-		"whose password was changed":        {func(u *idpUser) { u.PasswordDate = idpFirstStart + 9e8 }, "demo, whose password was changed"},
+		"made by a person":           {func(u *idpUser) { u.Created = idpFirstStart + 5 }, "demo, not the platform's own"},
+		"whose password was changed": {func(u *idpUser) { u.PasswordDate = idpFirstStart + 9e8 }, "demo, whose password was changed"},
+		"whose password was changed five minutes after the first start": {
+			func(u *idpUser) { u.PasswordDate = idpFirstStart + 5*60_000 }, "demo, whose password was changed"},
+		"whose password is much older than the first start": {
+			func(u *idpUser) { u.PasswordDate = idpFirstStart - 11*60_000 }, "demo, whose password was changed"},
 		"whose password has another label":  {func(u *idpUser) { u.PasswordDate, u.Label = idpFirstStart+9e8, "mine" }, "demo, whose password was changed"},
 		"whose password has no date at all": {func(u *idpUser) { u.PasswordDate = 0 }, "demo, whose password was changed"},
 	} {
@@ -545,6 +566,25 @@ func TestRC13APersonsAccountIsNotTakenOver(t *testing.T) {
 		require.Zero(t, r.exit, r.out)
 		assert.Equal(t, "that-first", r.password("zaentrum", "admin"))
 	})
+	t.Run("a first administrator given a password five minutes after the first start", func(t *testing.T) {
+		r := newIdpRun(t, anotherInstalls())
+		r.change(func(s *idpState) { s.user("zaentrum", "admin").PasswordDate = idpFirstStart + 5*60_000 })
+		r.run()
+		require.Zero(t, r.exit, r.out)
+		assert.Equal(t, "that-first", r.password("zaentrum", "admin"))
+		assert.True(t, strings.HasSuffix(r.termlog, "; left as the set has it: admin, whose password was changed"), r.termlog)
+	})
+	// Without the provider's first admin nothing says when it first started,
+	// least of all the temporary admins, this run's or one left behind.
+	t.Run("a password chosen just before the backup, in a set whose first admin is gone", func(t *testing.T) {
+		s := anotherInstalls()
+		s.Users = append(s.Users[1:], &idpUser{ID: "m9", Realm: "master", Username: "zaentrum-restore-0123456789abcdef", Password: "lost", Marked: true, Admin: true, Created: idpNow - 5})
+		s.user("zaentrum", "demo").PasswordDate = idpNow - 60_000
+		r := newIdpRun(t, s).run()
+		require.Zero(t, r.exit, r.out)
+		assert.Equal(t, "that-demo", r.password("zaentrum", "demo"))
+		assert.Contains(t, r.termlog, "; left as the set has it: demo, whose password may be one somebody chose")
+	})
 	t.Run("an account of the self-test's name with an address", func(t *testing.T) {
 		r := newIdpRun(t, anotherInstalls())
 		r.change(func(s *idpState) { s.user("zaentrum", "zaentrum-verify").Email = "somebody@example.org" })
@@ -565,6 +605,12 @@ func TestRC13SetsThatDiffer(t *testing.T) {
 		assert.Equal(t, idpSecrets["ADMIN_PASSWORD"], r.password("master", "ops"))
 		assert.Equal(t, "that-admin", r.password("master", "admin"), "the set's keeps its password")
 		assert.Contains(t, r.termlog, "made the realm master's admin ops, ")
+		assert.True(t, strings.HasSuffix(r.termlog, "; left as the set has it: the realm master's admin admin, which keeps the password of the set"), r.termlog)
+
+		// Once more, the admin of this install's name there: it is still said.
+		r.run()
+		require.Zero(t, r.exit, r.out)
+		assert.Equal(t, "the identity provider is in step; left as the set has it: the realm master's admin admin, which keeps the password of the set", r.termlog)
 	})
 	t.Run("an admin that is disabled", func(t *testing.T) {
 		r := newIdpRun(t, anotherInstalls())
@@ -593,30 +639,60 @@ func TestRC13SetsThatDiffer(t *testing.T) {
 		r.run()
 		require.Zero(t, r.exit, r.out)
 		assert.Equal(t, "that-demo", r.password("zaentrum", "demo"))
+		assert.True(t, strings.HasSuffix(r.termlog, "; left as the set has it: "+
+			"zaentrum-verify, which keeps the password of the set: Secret zaentrum-verify holds none here; "+
+			"demo, which keeps the password of the set: Secret zaentrum-demo-user holds none here"), r.termlog)
+	})
+	// What the realm's policy refuses it refuses every time: the restore would
+	// never succeed.
+	t.Run("a password policy this install's passwords do not meet", func(t *testing.T) {
+		r := newIdpRun(t, anotherInstalls())
+		r.change(func(s *idpState) { s.MinLength = 25 })
+		r.run()
+		require.Zero(t, r.exit, r.out)
+		assert.Equal(t, idpSecrets["ADMIN_PASSWORD"], r.password("master", "admin"))
+		assert.Equal(t, idpSecrets["MANAGER_SECRET"], r.state().Clients["zaentrum-manager"])
+		assert.Equal(t, "that-verify", r.password("zaentrum", "zaentrum-verify"))
+		assert.Equal(t, "that-demo", r.password("zaentrum", "demo"))
+		assert.Equal(t, "that-first", r.password("zaentrum", "admin"))
+		const refused = ", which keeps the password of the set: the realm's password policy refuses this install's: " +
+			"Invalid password: minimum length 25. [invalidPasswordMinLengthMessage]"
+		assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin admin, set the secret of zaentrum-manager; "+
+			"left as the set has it: zaentrum-verify"+refused+"; demo"+refused+"; admin"+refused, r.termlog)
+		for _, u := range r.state().Users {
+			assert.Zero(t, u.Failures, "no failed sign-in is left to lock %s out", u.Username)
+		}
 	})
 }
 
 // R.C13: a step that fails ends with 1 and its cause, holds no secret, and
 // takes its temporary admin away, or names the one that stays.
 func TestRC13AStepThatFailsSaysWhy(t *testing.T) {
-	const stays = `; the temporary admin zaentrum-restore-[0-9a-f]{16}, whose password nobody holds, stays in the realm master$`
+	const stays = `; the temporary admin zaentrum-restore-[0-9a-f]{16}, whose password nobody holds, may be left in the realm master: the realm Job removes it$`
 	for name, c := range map[string]struct {
 		env   []string
 		drop  string
 		state func(*idpState)
 		says  string
-		stays bool
+		stays bool // the message names the temporary admin
+		none  bool // though none was made, which the script cannot know
 	}{
-		"no password of the admin": {drop: "ADMIN_PASSWORD", says: `^Secret zaentrum-keycloak-admin holds no username and password of the provider's own admin$`},
-		"no secret of the client":  {drop: "MANAGER_SECRET", says: `^Secret zaentrum-keycloak holds no secret of the client zaentrum-manager$`},
-		"the recovery fails":       {env: []string{idpFail + "=kc.sh bootstrap-admin"}, says: `^the provider's own recovery failed; the Job log says why$`},
-		"the recovery makes none":  {env: []string{"ZAENTRUM_TEST_IDENTITY_NONE=1"}, says: `^the provider's own recovery made no admin; the Job log says why$`},
+		"no password of the admin":                 {drop: "ADMIN_PASSWORD", says: `^Secret zaentrum-keycloak-admin holds no username and password of the provider's own admin$`},
+		"no secret of the client":                  {drop: "MANAGER_SECRET", says: `^Secret zaentrum-keycloak holds no secret of the client zaentrum-manager$`},
+		"the recovery fails":                       {env: []string{idpFail + "=kc.sh bootstrap-admin"}, says: `^the provider's own recovery failed; the Job log says why`, stays: true, none: true},
+		"the recovery dies once it made its admin": {env: []string{idpDies + "=1"}, says: `^the provider's own recovery failed; the Job log says why`, stays: true},
+		"the password of an account is not taken": {env: []string{idpFail + "=users/z2/reset-password", idpWhy + "=HTTP error - 500 Internal Server Error"},
+			says: `^cannot set the password of the account demo of the realm zaentrum: HTTP error - 500 Internal Server Error$`},
+		"the recovery makes none": {env: []string{"ZAENTRUM_TEST_IDENTITY_NONE=1"}, says: `^the provider's own recovery made no admin; the Job log says why$`},
 		"the provider does not start": {env: []string{idpFail + "=kc.sh start"},
 			says: `^the provider does not start over the restored database; the Job log says why`, stays: true},
 		"no client in the realm": {state: func(s *idpState) { delete(s.Clients, "zaentrum-manager") },
 			says: `^the realm zaentrum of the set has no client zaentrum-manager$`},
 		"the admin's password is refused": {env: []string{idpFail + "=/reset-password", idpWhy + "=Invalid password: {body}"},
 			says: `^cannot set the password of the account admin of the realm master: Invalid password: .*\*\*\*\*\*\*\*\*\*\*`},
+		"the admin's password does not meet the policy": {env: []string{idpFail + "=users/m1/reset-password",
+			idpWhy + "=Invalid password: minimum length 99. [invalidPasswordMinLengthMessage]"},
+			says: `^the password policy of the realm master refuses the password of Secret zaentrum-keycloak-admin: Invalid password: minimum length 99\. \[`},
 		"the client's secret is refused": {env: []string{idpFail + "=update clients/", idpWhy + "=no: {body}"},
 			says: `^cannot set the secret of the client zaentrum-manager: no: \{"secret":"\*\*\*\*\*\*\*\*\*\*"\}$`},
 		"the temporary admin cannot be removed": {env: []string{idpFail + "=delete users/", idpWhy + "=HTTP error - 500"},
@@ -635,10 +711,10 @@ func TestRC13AStepThatFailsSaysWhy(t *testing.T) {
 			assert.Regexp(t, c.says, r.termlog)
 			if c.stays {
 				assert.Regexp(t, stays, r.termlog)
-				assert.Len(t, r.temporary(), 1)
+				assert.Equal(t, c.none, len(r.temporary()) == 0)
 			} else {
 				assert.Empty(t, r.temporary())
-				assert.NotContains(t, r.termlog, "stays in the realm master")
+				assert.NotContains(t, r.termlog, "left in the realm master")
 			}
 			assert.Contains(t, r.out, "restore-identity: "+r.termlog)
 

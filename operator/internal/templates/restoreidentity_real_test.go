@@ -134,9 +134,11 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 	require.NoError(i.t, err)
 	require.NoError(i.t, os.Chmod(term, 0o777))
 	names, values := i.env(c, over)
-	user := fmt.Sprint(*pod.SecurityContext.RunAsUser)
+	user, limit := fmt.Sprint(*pod.SecurityContext.RunAsUser), c.Resources.Limits.Memory().Value()
+	// No swap, as a node has none: with --memory alone Docker gives as much
+	// swap again, and hides a limit that is too low.
 	args := []string{"run", "--rm", "--name", i.name + "-" + name, "--network", i.name, "--user", user, "--group-add", user,
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", fmt.Sprint(c.Resources.Limits.Memory().Value()),
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", fmt.Sprint(limit), "--memory-swap", fmt.Sprint(limit),
 		"-v", term + ":/term"}
 	if ro := c.SecurityContext.ReadOnlyRootFilesystem; ro != nil && *ro {
 		args = append(args, "--read-only")
@@ -154,7 +156,11 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 		}
 	}
 	args = append(append(args, names...), "--entrypoint", c.Command[0], c.Image)
-	args = append(append(args, c.Command[1:]...), c.Args...)
+	if name == IdentityContainer {
+		args = append(args, "-c", memoryMeasured, name, c.Args[0])
+	} else {
+		args = append(append(args, c.Command[1:]...), c.Args...)
+	}
 	started := time.Now()
 	out, code := docker(values, "", args...)
 	i.out.WriteString(out)
@@ -165,7 +171,56 @@ func (i *realInstall) run(pod corev1.PodSpec, name string, over map[string]strin
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		i.t.Logf("its last lines:\n%s", strings.Join(lines[max(0, len(lines)-12):], "\n"))
 	}
+	if mem, err := os.ReadFile(filepath.Join(term, "memory")); err == nil {
+		var anon, peak, killed int64
+		_, err := fmt.Sscanf(strings.Join(strings.Fields(string(mem)), " "), "%d %d oom_kill %d", &anon, &peak, &killed)
+		require.NoError(i.t, err, string(mem))
+		i.t.Logf("%s: %s held at most %d MiB, %d MiB with the page cache, of %d MiB", i.name, name, anon>>20, peak>>20, limit>>20)
+		assert.Zero(i.t, killed, "a process of %s was killed for want of memory", name)
+	}
 	return code, string(raw)
+}
+
+// memoryMeasured runs the script it is given as the container would, and keeps the
+// most memory its processes held at once (the cgroup's anon, which nothing can
+// reclaim), the cgroup's own peak, page cache and all, and how many of them
+// were killed for want of memory.
+const memoryMeasured = `bash -c "$1" &
+child=$!
+peak=0
+while kill -0 "$child" 2>/dev/null; do
+	while read -r name value; do
+		if [ "$name" = anon ]; then
+			[ "$value" -le "$peak" ] || peak=$value
+			break
+		fi
+	done </sys/fs/cgroup/memory.stat
+	sleep 0.1
+done
+code=0
+wait "$child" || code=$?
+{ echo "$peak"; cat /sys/fs/cgroup/memory.peak; grep '^oom_kill ' /sys/fs/cgroup/memory.events; } >/term/memory
+exit "$code"`
+
+// sql asks the install's Postgres something of the provider's database.
+func (i *realInstall) sql(query string) string {
+	i.t.Helper()
+	return mustDocker(i.t, "exec", i.name+"-pg", "psql", "-U", i.secrets["zaentrum-db"]["user"], "-d", "keycloak", "-tA", "-v", "ON_ERROR_STOP=1", "-c", query)
+}
+
+// killRecovered kills the second step as soon as its recovery has made its
+// admin, and sends that admin's name, or nothing when none came.
+func (i *realInstall) killRecovered(name chan<- string) {
+	for end := time.Now().Add(3 * time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		out, code := docker(nil, "", "exec", i.name+"-pg", "psql", "-U", i.secrets["zaentrum-db"]["user"], "-d", "keycloak", "-tA",
+			"-c", "SELECT username FROM user_entity WHERE username LIKE 'zaentrum-restore-%'")
+		if made := strings.TrimSpace(out); code == 0 && made != "" {
+			docker(nil, "", "kill", i.name+"-"+IdentityContainer)
+			name <- made
+			return
+		}
+	}
+	name <- ""
 }
 
 // job is a rendered Job's pod.
@@ -315,6 +370,12 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 		mustDocker(t, "exec", a.name+"-pg", "createdb", "-U", "zaentrum", db)
 	}
 	a.keycloak()
+	// The import's passwords are older than the provider's own admin, which is
+	// made after it: what is newer, somebody chose.
+	assert.Equal(t, "2|t|t", a.sql(`SELECT count(*), bool_and(c.created_date <= m.start), bool_and(c.created_date > m.start - 600000)
+		FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id,
+		(SELECT min(u.created_timestamp) AS start FROM user_entity u JOIN realm r ON r.id = u.realm_id WHERE r.name = 'master') m
+		WHERE r.name = 'zaentrum' AND u.username IN ('admin', 'demo')`))
 	code, _ := a.realmJob()
 	require.Zero(t, code)
 	code, _ = a.verifyAccount()
@@ -345,11 +406,27 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	assert.Contains(t, message, "cannot sign in to the Keycloak admin API")
 	b.stopKeycloak()
 
-	// The second step, and once more: it changes nothing then.
+	// The second step, over a password policy the set has and this install's
+	// passwords do not meet, and without a Secret of the demo user: the rest is
+	// done, and what keeps the set's password is said.
+	policy := b.sql("SELECT password_policy FROM realm WHERE name = 'zaentrum'")
+	b.sql("UPDATE realm SET password_policy = 'length(60)' WHERE name = 'zaentrum'")
+	b.secrets = with(now, "zaentrum-demo-user", nil)
+	delete(b.secrets, "zaentrum-demo-user")
 	code, message = b.run(pod, IdentityContainer, nil)
 	require.Zero(t, code, message)
-	assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin admin, set the secret of zaentrum-manager, "+
-		"set the password of zaentrum-verify, set the password of demo, set the password of admin", message)
+	const refused = ", which keeps the password of the set: the realm's password policy refuses this install's: " +
+		"Invalid password: minimum length 60. [invalidPasswordMinLengthMessage]"
+	assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin admin, set the secret of zaentrum-manager; "+
+		"left as the set has it: zaentrum-verify"+refused+"; demo, which keeps the password of the set: Secret zaentrum-demo-user holds none here; "+
+		"admin"+refused, message)
+	b.sql("UPDATE realm SET password_policy = '" + policy + "' WHERE name = 'zaentrum'")
+	b.secrets = now
+
+	// Then as every set, and once more: it changes nothing then.
+	code, message = b.run(pod, IdentityContainer, nil)
+	require.Zero(t, code, message)
+	assert.Equal(t, "the identity provider is in step: set the password of zaentrum-verify, set the password of demo, set the password of admin", message)
 	code, message = b.run(pod, IdentityContainer, nil)
 	require.Zero(t, code, message)
 	assert.Equal(t, "the identity provider is in step", message)
@@ -364,18 +441,29 @@ func TestRC13AgainstARealProvider(t *testing.T) {
 	b.secrets = with(now, "zaentrum-keycloak-admin", map[string]string{"username": "ops"})
 	code, message = b.run(pod, IdentityContainer, nil)
 	require.Zero(t, code, message)
-	assert.Equal(t, "the identity provider is in step: made the realm master's admin ops", message)
+	const kept = "; left as the set has it: the realm master's admin admin, which keeps the password of the set"
+	assert.Equal(t, "the identity provider is in step: made the realm master's admin ops"+kept, message)
 	b.secrets = with(now, "zaentrum-keycloak-admin", map[string]string{"username": "ops", "password": "Another-password-1"})
 	code, message = b.run(pod, IdentityContainer, nil)
 	require.Zero(t, code, message)
-	assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin ops", message)
+	assert.Equal(t, "the identity provider is in step: set the password of the realm master's admin ops"+kept, message)
+	// A step that is killed says nothing, and leaves its admin.
+	b.secrets = now
+	left := make(chan string, 1)
+	go b.killRecovered(left)
+	code, message = b.run(pod, IdentityContainer, nil)
+	recovered := <-left
+	require.Regexp(t, "^zaentrum-restore-[0-9a-f]{16}$", recovered)
+	assert.Equal(t, 137, code)
+	assert.Empty(t, message)
+	require.Equal(t, recovered, b.sql("SELECT username FROM user_entity WHERE username LIKE 'zaentrum-restore-%'"))
 
 	// The platform starts again: its jobs run as after every restore.
-	b.secrets = now
 	b.keycloak()
 	code, message = b.realmJob()
 	require.Zero(t, code, message)
 	assert.Contains(t, message, "zaentrum-people: set its secret")
+	assert.Contains(t, message, "removed the temporary admins a restore left: "+recovered)
 	code, message = b.verifyAccount()
 	require.Zero(t, code, message)
 	for _, c := range []struct{ realm, account, secret, key string }{

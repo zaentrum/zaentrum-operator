@@ -22,9 +22,11 @@
 #
 # The rest is done signed in as the provider's own admin, which shows that the
 # operator's jobs can; then the temporary admin goes, and one an earlier run
-# left behind. What is right already is not written, so a restore into the
-# install that made the set changes nothing here, and a second run nothing
-# more. Every other account keeps the password the set holds.
+# left behind. The one of a run that was killed goes with the realm Job, which
+# runs after every restore (files/realm-config.sh). What is right already is
+# not written, so a restore into the install that made the set changes nothing
+# here, and a second run nothing more. Every other account keeps the password
+# the set holds.
 #
 # A person's account may have the name of one of the platform's, and is not
 # taken over. The platform's own are told by what the provider keeps of them:
@@ -35,11 +37,17 @@
 #     says so.
 #   - the realm import's accounts, admin and demo, have no creation time, as
 #     every account made since has; and their password is still the platform's
-#     while it is as old as the provider's first start, or has the label this
-#     step gives one it set, which a new password loses.
+#     while it dates from the provider's first start, or has the label this
+#     step gives one it set, which a new password loses. The provider imports
+#     the realm and then makes its own admin, in one transaction: a password
+#     newer than that admin is one somebody chose, however soon.
 #   - the self-test's has its address, in a domain that cannot exist.
 # One of the last two kinds that is not the platform's, or whose password
-# somebody changed, is left as it is, and the summary says so.
+# somebody changed, is left as it is, and the summary says so. So it does where
+# a password of the set stays that this step would have changed: this install's
+# Secret holds none, or the realm's password policy refuses it, as it would
+# every time; and where the provider has admins of its own beside this
+# install's.
 #
 # Secrets travel in the environment and on stdin only, never as an argument,
 # and nothing here prints one. The termination message is the summary, or the
@@ -66,8 +74,11 @@ wait_seconds=${KC_WAIT_SECONDS:-300}
 server=http://127.0.0.1:8080
 manager=zaentrum-manager
 prefix=zaentrum-restore-
-# How long after the provider's first start a password of the import may date
-# from: both come from one start, seconds apart.
+# A temporary admin's name. The digits one by one: a range is the locale's.
+temporary="^$prefix[0123456789abcdef]{16}\$"
+keeps="keeps the password of the set"
+# How long before the provider made its own admin a password of the import may
+# date from: both come from one start, seconds apart.
 first_start_ms=600000
 
 tmp=$(mktemp -d)
@@ -79,13 +90,13 @@ temp="" temp_id="" pid="" ended=false
 say() { printf 'restore-identity: %s\n' "$*"; }
 
 # fail ends the step with its reason. The temporary admin goes first where the
-# provider still answers; one that stays is named. Never called in a command
+# provider still answers; one that may stay is named. Never called in a command
 # substitution, whose exit would not be the step's.
 fail() {
 	ended=true
 	local reason=$*
 	if [ -n "$temp" ] && { [ -z "$temp_id" ] || ! kc delete "users/$temp_id" -r master; }; then
-		reason+="; the temporary admin $temp, whose password nobody holds, stays in the realm master"
+		reason+="; the temporary admin $temp, whose password nobody holds, may be left in the realm master: the realm Job removes it"
 	fi
 	stop
 	printf '%.3000s' "$reason" >"$termlog" 2>/dev/null || true
@@ -152,11 +163,14 @@ signs_in() {
 user_id() { csv id users -r "$1" -q "username=$2" -q exact=true; }
 
 # set_password gives the account $2 (id $3) of the realm $1 the password $4;
-# $5 is true for one that is asked to be changed at the next sign-in.
+# $5 is true for one that is asked to be changed at the next sign-in. It
+# returns 1 where the realm's password policy refuses the password, which it
+# would do every time: every message of a policy has a key invalidPassword….
 set_password() {
 	printf '{"type":"password","temporary":%s,"value":%s}' "${5:-false}" "$(js "$4")" |
-		kc update "users/$3/reset-password" -r "$1" -f - -n ||
-		fail "cannot set the password of the account $2 of the realm $1: $(why)"
+		kc update "users/$3/reset-password" -r "$1" -f - -n && return 0
+	grep -q '\[invalidPassword[A-Za-z]*\]' "$err" && return 1
+	fail "cannot set the password of the account $2 of the realm $1: $(why)"
 }
 
 # unlock clears the failed sign-ins of the account $2 (id $3) of the realm $1,
@@ -181,9 +195,10 @@ temp_password=$random
 [ "${#temp_password}" -ge 32 ] && [ "${#suffix}" -eq 16 ] || fail "cannot make a random password"
 name=$prefix$suffix
 say "the provider's recovery makes the temporary admin $name"
+# From here on it may be there, whatever the recovery ends with.
+temp=$name
 RECOVERY_PASSWORD=$temp_password "$kcsh" bootstrap-admin user --username "$name" --password:env=RECOVERY_PASSWORD --no-prompt ||
 	fail "the provider's own recovery failed; the Job log says why"
-temp=$name
 
 "$kcsh" start &
 pid=$!
@@ -205,13 +220,20 @@ done
 temp_id=$(user_id master "$temp") && [ -n "$temp_id" ] ||
 	fail "cannot look up the temporary admin $temp: $(why)"
 
-# When the provider first started: when it made the oldest of its own admins.
-first_start=$(csv createdTimestamp users -r master -q q=is_temporary_admin:true) ||
+# When the provider first started: when it made the oldest of its own admins, a
+# restore's temporary ones aside, this run's among them. One of another name
+# than this install's keeps the password of the set.
+done_=() left=() first_start=""
+rows=$(csv createdTimestamp,username users -r master -q q=is_temporary_admin:true) ||
 	fail "cannot look up the provider's own admins: $(why)"
-first_start=$(sort -n <<<"$first_start" | sed '/^$/d' | sed -n 1p)
+while IFS=, read -r date name; do
+	[[ $date =~ ^[0-9]+$ && ! $name =~ $temporary ]] || continue
+	[ -n "$first_start" ] && [ "$date" -ge "$first_start" ] || first_start=$date
+	# The provider keeps usernames in lower case.
+	grep -qixF -- "$ADMIN_USERNAME" <<<"$name" || left+=("the realm master's admin $name, which $keeps")
+done <<<"$rows"
 
 # ── the provider's own admin ────────────────────────────────────────────────
-done_=() left=()
 id=$(user_id master "$ADMIN_USERNAME") ||
 	fail "cannot look up the account $ADMIN_USERNAME of the realm master: $(why)"
 if [ -z "$id" ]; then
@@ -231,7 +253,8 @@ elif ! signs_in master "$ADMIN_USERNAME" "$ADMIN_PASSWORD"; then
 		kc update "users/$id" -r master -s enabled=true -s 'requiredActions=[]' ||
 			fail "cannot enable the admin $ADMIN_USERNAME of the realm master: $(why)"
 	fi
-	set_password master "$ADMIN_USERNAME" "$id" "$ADMIN_PASSWORD"
+	set_password master "$ADMIN_USERNAME" "$id" "$ADMIN_PASSWORD" ||
+		fail "the password policy of the realm master refuses the password of Secret zaentrum-keycloak-admin: $(why)"
 	unlock master "$ADMIN_USERNAME" "$id"
 	done_+=("set the password of the realm master's admin $ADMIN_USERNAME")
 	say "${done_[0]}"
@@ -249,7 +272,7 @@ keep_account() {
 	local account=$1 password=$2 secret=$3 kind=$4 once=$5 id created actions rows row date label own=false
 	id=$(user_id "$realm" "$account") ||
 		fail "cannot look up the account $account of the realm $realm: $(why)"
-	[ -n "$id" ] && [ -n "$password" ] || return 0
+	[ -n "$id" ] || return 0
 	if [ "$kind" = address ]; then
 		row=$(csv email "users/$id" -r "$realm") ||
 			fail "cannot read the account $account of the realm $realm: $(why)"
@@ -275,8 +298,11 @@ keep_account() {
 		date=${row%%,*} label=${row#*,}
 		if [ "$label" = "$secret" ]; then
 			own=true
-		elif [[ $date =~ ^[0-9]+$ && $first_start =~ ^[0-9]+$ ]]; then
-			((date - first_start > first_start_ms || first_start - date > first_start_ms)) || own=true
+		elif [ -z "$first_start" ]; then
+			left+=("$account, whose password may be one somebody chose")
+			return 0
+		elif [[ $date =~ ^[0-9]+$ ]]; then
+			((date > first_start || first_start - date > first_start_ms)) || own=true
 		fi
 		if ! $own; then
 			left+=("$account, whose password was changed")
@@ -284,12 +310,20 @@ keep_account() {
 		fi
 	fi
 
+	if [ -z "$password" ]; then
+		left+=("$account, which $keeps: Secret $secret holds none here")
+		return 0
+	fi
 	if signs_in "$realm" "$account" "$password"; then
 		return 0
 	fi
 	# The right one-time password signs nobody in before it is changed.
 	if ! { $once && grep -qi 'not fully set up' "$err"; }; then
-		set_password "$realm" "$account" "$id" "$password" "$once"
+		if ! set_password "$realm" "$account" "$id" "$password" "$once"; then
+			left+=("$account, which $keeps: the realm's password policy refuses this install's: $(why)")
+			unlock "$realm" "$account" "$id"
+			return 0
+		fi
 		done_+=("set the password of $account")
 		say "set the password of $account to the one of Secret $secret"
 		if [ "$kind" = imported ]; then
@@ -337,7 +371,7 @@ fi
 rows=$(csv id,username users -r master -q "username=$prefix") ||
 	fail "cannot look up the temporary admins: $(why)"
 while IFS=, read -r id name; do
-	[[ $name =~ ^$prefix[0-9a-f]{16}$ ]] || continue
+	[[ $name =~ $temporary ]] || continue
 	kc delete "users/$id" -r master ||
 		fail "cannot remove the temporary admin $name: $(why)"
 	[ "$name" != "$temp" ] || temp="" temp_id=""
