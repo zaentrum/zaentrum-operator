@@ -1327,6 +1327,41 @@ to be `ReadWriteMany`. One that is `ReadWriteOnce` keeps those on another node
 from starting. Nor can it tell that two claims are one NFS export, which must
 not be mounted twice in one pod: the kubelet may never finish.
 
+### The originals' disk (`MEDIA_ROOTS`)
+
+The pipeline's workers are told in `MEDIA_ROOTS` where the originals lie, so
+that they can wait for a disk that is away instead of failing its titles:
+
+```
+/var/lib/katalog/media:/var/lib/katalog
+```
+
+and `/var/lib/katalog-volumes/<name>` for each further volume. A worker that
+reads it takes a root that is missing, empty or unreachable for not ready, and
+judges a file by the deepest root it lies under. The chart sets it for the
+analyzer, the transcoder and the packager; an image that does not know the
+variable ignores it. Empty means nothing but what a system puts in a folder
+itself, names that begin with a dot among them.
+
+| Where the original lies | Its root | Waited for while |
+|---|---|---|
+| `media/` (the legacy layout) | `media/` | `media/` is missing or empty, the packages beside it or not |
+| elsewhere on the media volume: a library's folder, and the v2 layout's `.work/incoming`, `movies/` and `series/` | the volume | the volume shows nothing |
+| a further volume | that volume | it is missing or empty |
+
+- An empty folder holds up only a title whose file the catalog has under it, so
+  a fresh installation waits for nothing. A title whose file was taken away by
+  hand, the last one in `media/` or on a further volume, is waited for too, and
+  the titles queued behind it with it: put something in that folder.
+- The arrivals are no root of their own: with the v2 layout they are empty once
+  everything is packaged.
+- A folder on the media volume that is a disk of its own, other than `media/`,
+  is not noticed while it is away: its titles fail as files that are gone.
+- With the v2 layout, a volume that holds nothing but `.work/` shows nothing,
+  and its titles are waited for although they are there. The catalog writes a
+  title's record under `movies/` or `series/` before the title is analyzed, so
+  this takes a new library whose first record could not be written.
+
 ### The media pipeline (`spec.pipeline`)
 
 `features.pipeline` runs the workers that make a title playable everywhere:

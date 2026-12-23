@@ -677,6 +677,15 @@ z.libraryVolumePaths — LIBRARY_VOLUMES: each name and where it is mounted.
 
 z.mediaRoots — every folder an original may lie under, the media library first,
 separated by a colon, as chino-stream and the live worker read them.
+
+z.originalRoots — MEDIA_ROOTS of the pipeline's workers: the folders whose disk
+a worker waits for while one is missing or empty. A file is judged by the
+deepest root it lies under. The legacy layout's originals are under
+/var/lib/katalog/media. The v2 layout's (the arrivals, .work/incoming, and the
+versions under movies/ and series/) and those of a library's folder elsewhere
+on the media volume are under /var/lib/katalog, which the layout, a setting of
+the catalog's, leaves the chart no way to choose between. Neither the arrivals
+nor movies/ or series/ is a root: each is empty where nothing is wrong.
 */}}
 {{- define "z.libraryVolumes" -}}
 {{- $volumes := .Values.storage.libraryVolumes | default list -}}
@@ -724,6 +733,10 @@ separated by a colon, as chino-stream and the live worker read them.
 {{- end -}}
 {{- define "z.mediaRoots" -}}
 /var/lib/katalog
+{{- range include "z.libraryVolumes" . | fromJsonArray -}}:/var/lib/katalog-volumes/{{ .name }}{{- end -}}
+{{- end -}}
+{{- define "z.originalRoots" -}}
+/var/lib/katalog/media:/var/lib/katalog
 {{- range include "z.libraryVolumes" . | fromJsonArray -}}:/var/lib/katalog-volumes/{{ .name }}{{- end -}}
 {{- end -}}
 

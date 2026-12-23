@@ -55,6 +55,10 @@ spec:
         # Matches packager/transcoder.
         - name: KATALOG_API_URL
           value: http://katalog-manager-api
+        # Where the originals lie (z.originalRoots): a root that is missing or
+        # empty is a disk that is away, and its titles are waited for.
+        - name: MEDIA_ROOTS
+          value: {{ include "z.originalRoots" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
@@ -196,6 +200,8 @@ spec:
         env:
         - name: KATALOG_API_URL
           value: http://katalog-manager-api
+        - name: MEDIA_ROOTS
+          value: {{ include "z.originalRoots" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
@@ -353,6 +359,8 @@ spec:
         env:
         - name: KATALOG_API_URL
           value: http://katalog-manager-api
+        - name: MEDIA_ROOTS
+          value: {{ include "z.originalRoots" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
