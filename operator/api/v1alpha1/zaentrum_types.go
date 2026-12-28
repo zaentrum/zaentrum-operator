@@ -443,6 +443,23 @@ type AlertsSpec struct {
 	Mail *bool `json:"mail,omitempty"`
 }
 
+// AutomationsSpec is the switch of the platform's automations. The resource
+// holds no defaults: a setting left out means its default, which portal-api
+// applies, and a value outside its range is refused by the cluster, in the
+// cluster's words.
+type AutomationsSpec struct {
+	// Enabled switches the runner of automations on. Default false.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// RunsKeptDays is how many days the runs of automations are kept, 7 to
+	// 365. Default 90.
+	// +kubebuilder:validation:Minimum=7
+	// +kubebuilder:validation:Maximum=365
+	// +optional
+	RunsKeptDays int32 `json:"runsKeptDays,omitempty"`
+}
+
 // FeaturesSpec toggles optional platform capabilities.
 type FeaturesSpec struct {
 	// GPU enables hardware (NVENC) transcoding on the stream plane.
@@ -875,6 +892,11 @@ type ZaentrumSpec struct {
 	// starts and when it ends. Unset: every field its default.
 	// +optional
 	Alerts AlertsSpec `json:"alerts,omitempty"`
+
+	// Automations switches the runner of automations on or off and sets how
+	// long their runs are kept. Unset: the runner is off.
+	// +optional
+	Automations *AutomationsSpec `json:"automations,omitempty"`
 
 	// Update configures Stage-2 auto-update.
 	// +optional
