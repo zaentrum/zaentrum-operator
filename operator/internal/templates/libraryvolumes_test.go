@@ -91,9 +91,8 @@ func TestLC4WithoutAFurtherVolumeNothingChanges(t *testing.T) {
 // read-only where the media claim is; katalog-manager is told their names and
 // paths, chino-stream and the live worker every mount, the library's first.
 func TestLC4EveryWorkloadOfTheLibraryMountsTheVolumes(t *testing.T) {
-	// Names YAML would read as something else, the longest one, and one that
-	// ends with a hyphen, which no pod volume's name may.
-	longest := "z" + strings.Repeat("9", 28) + "-"
+	// Names YAML would read as something else, and the longest one.
+	longest := "z" + strings.Repeat("-", 28) + "9"
 	volumes := []zaentrumv1alpha1.LibraryVolume{
 		{Name: "archive", ClaimName: "media-archive"}, {Name: "null", ClaimName: "1234"}, {Name: longest, ClaimName: "nas.films"},
 	}
@@ -189,6 +188,7 @@ func TestLC4TheChartRefusesAVolumeItCannotMount(t *testing.T) {
 		`"../x" is no volume's name`:                  {volume("../x", "archive")},
 		`"Films" is no volume's name`:                 {volume("Films", "archive")},
 		`"a\n" is no volume's name`:                   {volume("a\n", "archive")},
+		`"fast-" is no volume's name`:                 {volume("fast-", "archive")},
 		`"" is no volume's name`:                      {volume("", "archive")},
 		`is no volume's name: 1 to 30`:                {volume("a"+strings.Repeat("b", 30), "archive")},
 		"the volume a is listed twice":                {volume("a", "one"), volume("a", "two")},

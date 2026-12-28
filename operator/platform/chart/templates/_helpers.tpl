@@ -706,7 +706,7 @@ nor movies/ or series/ is a root: each is empty where nothing is wrong.
 {{- range $volumes -}}
 {{- $name := toString .name -}}
 {{- $claim := toString (.claimName | default "") -}}
-{{- if or (eq $name "media") (not (regexMatch "\\A[a-z][a-z0-9-]{0,29}\\z" $name)) -}}{{- fail (printf "storage.libraryVolumes: %q is no volume's name: 1 to 30 lowercase letters, digits and hyphens, the first a letter, and not media" $name) -}}{{- end -}}
+{{- if or (eq $name "media") (not (regexMatch "\\A[a-z]([a-z0-9-]{0,28}[a-z0-9])?\\z" $name)) -}}{{- fail (printf "storage.libraryVolumes: %q is no volume's name: 1 to 30 lowercase letters, digits and hyphens, the first a letter, the last a letter or a digit, and not media" $name) -}}{{- end -}}
 {{- if hasKey $names $name -}}{{- fail (printf "storage.libraryVolumes: the volume %s is listed twice" $name) -}}{{- end -}}
 {{- if not $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s names no claim (claimName)" $name) -}}{{- end -}}
 {{- if hasKey $own $claim -}}{{- fail (printf "storage.libraryVolumes: the volume %s: the claim %s is the platform's own (%s)" $name $claim (get $own $claim)) -}}{{- end -}}
