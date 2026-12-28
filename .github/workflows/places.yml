@@ -1,0 +1,79 @@
+# The platform's services together, each with two storages at places of its own
+# (test/places/README.md): by hand with the versions to test, on a pull request
+# that changes the test, and every night on the images main has published.
+name: places
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: >-
+          Versions other than those of test/places/versions.json, as "packager=main transcoder=image:v0.8.0-rc.1":
+          a branch, a tag or a commit is built, image:<tag> is pulled
+        default: ''
+      images:
+        description: One tag for all services, as v0.8.0-rc.1; versions named above win
+        default: ''
+  pull_request:
+    paths: ['test/places/**', '.github/workflows/places.yml']
+  schedule:
+    - cron: '17 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: places-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  places:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [titles, away, unmounted, old-workers, old-catalog]
+    steps:
+      - uses: actions/checkout@v4
+      # The images take about 20 GB unpacked, more than the runner has free.
+      - name: room for the images
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # Each storage is a file system of its own, so that nothing can be
+      # renamed or linked from one to the other.
+      - name: two storages
+        run: |
+          for storage in media fast; do
+            mkdir -p "$RUNNER_TEMP/places/$storage"
+            truncate -s 40G "$RUNNER_TEMP/$storage.img"
+            mkfs.ext4 -q -m 0 "$RUNNER_TEMP/$storage.img"
+            sudo mount -o loop "$RUNNER_TEMP/$storage.img" "$RUNNER_TEMP/places/$storage"
+            sudo rmdir "$RUNNER_TEMP/places/$storage/lost+found"
+            sudo chown "$(id -u):0" "$RUNNER_TEMP/places/$storage"
+          done
+      - name: ${{ matrix.scenario }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+          IMAGES: ${{ github.event_name == 'schedule' && 'latest' || inputs.images }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set --
+          if [ -n "$IMAGES" ]; then
+            for service in katalog-manager katalog-api analyzer transcoder packager chino-stream live-worker; do
+              set -- "$@" --set "$service=image:$IMAGES"
+            done
+          fi
+          for one in $VERSIONS; do set -- "$@" --set "$one"; done
+          python3 test/places/places.py "$SCENARIO" --work "$RUNNER_TEMP/places" "$@"
+      # The logs of all services, what they said to each other, the bus, both
+      # storages' trees and the catalog's rows.
+      - name: keep what shows why
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: places-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/places/out
+          retention-days: 14
