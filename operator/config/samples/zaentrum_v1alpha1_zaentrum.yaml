@@ -27,5 +27,9 @@ spec:
   # One packager is plenty for one machine (the chart's default is two).
   replicas:
     packager: 1
+  # The runner of automations, on for a new install; every automation still
+  # waits for its approval.
+  automations:
+    enabled: true
   update:
     mode: manual

@@ -185,7 +185,10 @@ Renew by replacing the Secret the same way (`kubectl create secret tls …
 certificate at once. k3s applies `20-zaentrum.yaml` again when that file
 changes — as when you copy a newer image's manifests into the volume — and so
 puts its `hostname`, `zaentrum.localhost`, back: patch again after (the TLS
-condition says `WrongHost` meanwhile).
+condition says `WrongHost` meanwhile). It also sets what else the file says,
+the switch of the automations (`spec.automations.enabled: true`) among it. An
+update needs `10-operator.yaml` alone ([persistence](#persistence)), which
+leaves the `Zaentrum` as it is.
 
 ## Persistence
 
@@ -267,7 +270,7 @@ three:
   appliance, `operator:vX.Y.Z`), which reports the install as `appliance` in
   `status.controller.source`;
 - `20-zaentrum.yaml` — the `Zaentrum`: bundled identity, a 50Gi library, Kafka
-  on, the media pipeline on the CPU, manual updates, on the `edge` channel —
+  on, the media pipeline on the CPU, automations on, manual updates, on the `edge` channel —
   the latest images, as the operator is `:latest`. A release's appliance pins
   it to `spec.version: vX.Y.Z` instead.
 

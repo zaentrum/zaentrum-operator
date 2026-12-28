@@ -14,6 +14,7 @@ spec:
   identity: { mode: bundled, clientId: chino-web, audience: chino }
   storage:  { mediaSize: 50Gi, postgres: { size: 10Gi } }
   features: { gpu: false, kafka: true }
+  automations: { enabled: true } # on for a new install; left out: off
   update:   { mode: manual }   # manual | auto  (Stage-2)
 ```
 
@@ -1371,6 +1372,24 @@ itself, names that begin with a dot among them.
   and its titles are waited for although they are there. The catalog writes a
   title's record under `movies/` or `series/` before the title is analyzed, so
   this takes a new library whose first record could not be written.
+
+### Automations (`spec.automations`)
+
+The switch of the platform's automations
+([operations](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/operations.md#the-switch-in-the-resource)).
+
+| Field | Values | Left out |
+|---|---|---|
+| `enabled` | `true`, `false` | `false`: the runner is off |
+| `runsKeptDays` | 7 to 365 | 90 |
+
+portal-api is given what the resource sets (`PORTAL_AUTOMATIONS_ENABLED`,
+`PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS`) and nothing else, and starts again when one
+of the two changes. The chart's values have the same names and ranges
+(`automations.*`). A new install's resource says `enabled: true` (the sample
+`Zaentrum`, which the appliance boots); the operator never writes the field, so
+an update leaves a resource as it is, with it or without. Under plain Helm set
+`automations.enabled` yourself.
 
 ### The media pipeline (`spec.pipeline`)
 
