@@ -30,6 +30,8 @@
             value: http://katalog-manager-api
           - name: MEDIA_ROOTS
             value: /var/lib/katalog/media:/var/lib/katalog
+          - name: MEDIA_VOLUMES
+            value: media=/var/lib/katalog
           - name: OIDC_TOKEN_URL
             value: http://keycloak/auth/realms/zaentrum/protocol/openid-connect/token
           - name: OIDC_CLIENT_ID
@@ -142,6 +144,8 @@
             value: http://katalog-manager-api
           - name: MEDIA_ROOTS
             value: /var/lib/katalog/media:/var/lib/katalog
+          - name: MEDIA_VOLUMES
+            value: media=/var/lib/katalog
           - name: OIDC_TOKEN_URL
             value: http://keycloak/auth/realms/zaentrum/protocol/openid-connect/token
           - name: OIDC_CLIENT_ID
@@ -241,6 +245,8 @@
             value: http://katalog-manager-api
           - name: MEDIA_ROOTS
             value: /var/lib/katalog/media:/var/lib/katalog
+          - name: MEDIA_VOLUMES
+            value: media=/var/lib/katalog
           - name: OIDC_TOKEN_URL
             value: http://keycloak/auth/realms/zaentrum/protocol/openid-connect/token
           - name: OIDC_CLIENT_ID

@@ -41,8 +41,9 @@ func pipelineCR(encoder string) *zaentrumv1alpha1.Zaentrum {
 // but for EXTRAS_GROUP_ID, which the transcoder and the packager gained with
 // spec.eventStreaming.groupPrefix: it names the extras' groups their own
 // defaults named, so each rolls once and consumes where it did — and for
-// MEDIA_ROOTS, where the originals lie, with which all three roll once. "gpu"
-// said out loud renders the same.
+// MEDIA_ROOTS, where the originals lie, and MEDIA_VOLUMES, where each volume
+// is mounted, with each of which all three roll once. "gpu" said out loud
+// renders the same.
 func TestPipelineOnTheGPURendersAsBefore(t *testing.T) {
 	raw, err := os.ReadFile("testdata/pipeline-gpu.yaml")
 	require.NoError(t, err)
