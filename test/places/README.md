@@ -22,6 +22,11 @@ places differ: the catalog's records hold katalog-manager's full paths, and the
 requests between the services, the bus and each service's log name no other
 service's place. An app is told no place, no storage and no file.
 
+In `titles` the replaced original on `media` is retired: its file is gone, its record
+stays. Until zaentrum/transcoder#12 is done it may be kept instead, if the deletion
+check names that the whole title was not read through and nothing else. The run's
+summary then says `not retired: zaentrum/transcoder#12`.
+
 ## Run it
 
 `.github/workflows/places.yml` runs it, each scenario on a runner of its own: by

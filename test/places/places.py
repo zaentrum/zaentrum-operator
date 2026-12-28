@@ -43,6 +43,7 @@ class Test:
         self.titles = []
         self.faults = []
         self.held = 0
+        self.notes = []  # what a reader of a run that passed has to know
         self.kept = set()  # the files of extras, which stay in the work folder as long as their title does
         self.storages = True  # whether the catalog knows several storages
 
@@ -552,16 +553,69 @@ def titles(t):
 
 
 def captions_read(t, titles):
-    """The analyzer asks for originals to read when it starts, then once an hour; and the catalog looks once an hour at a
-    replaced original it had to keep, as one whose captions aren't known. So they are read before the replace."""
+    """An original goes only once a scan of its every packet found no captions, and scans are off unless set. The analyzer
+    asks for originals to read when it starts, then once an hour; and the catalog looks once an hour at a replaced
+    original it had to keep, as one whose captions aren't known. So they are read before the replace."""
+    t.setting("captions.scan", "on")
     t.s.again("analyzer")
     t.s.ready("analyzer")
     ids = {x.id for x in titles}
 
+    def rows():
+        return {row[0]: row[1:] for row in t.s.sql("SELECT item_id, state, coalesce(scanstate, '-'), coalesce(scanreason, '-') "
+                                                   "FROM com_nalet_katalog_sourcecaptions")}
+
     def read():
-        return ids <= {row[0] for row in t.s.sql("SELECT item_id FROM com_nalet_katalog_sourcecaptions WHERE state = 'read'")}
-    t.s.wait("the captions are read", read, 180, 3)
-    t.holds("the captions of the originals to be replaced are read", True)
+        got = rows()
+        return all(i in got and list(got[i][:2]) == ["read", "none"] for i in ids)
+    try:
+        t.s.wait("every packet of the originals is read", read, 300, 3)
+        t.holds("the originals to be replaced are read, every packet, and have no captions", True)
+    except Stopped as e:
+        t.holds("the originals to be replaced are read, every packet, and have no captions", False, f"{e}: {rows()}")
+
+
+# What the deletion check names, in its own words, of an original whose package's record lacks the counts of the whole
+# read-through: the one reason for which a replaced original may stay (zaentrum/transcoder#12).
+NOT_READ_THROUGH = "interlaced (the scan of a package of the title found progressive without its whole title read through)"
+
+
+def check_names(t, source):
+    """What the deletion check named last of an original, by version, as katalog-manager's log says it."""
+    p = t.s.compose("logs", "--no-color", "--no-log-prefix", "katalog-manager", check=False)
+    said = re.findall(rf"the deletion check of original {source} of item {ID} names, (against version .*)", p.stdout + p.stderr)
+    if not said:
+        return {}
+    parts = re.split(rf"(?:; )?against version ({ID}): ", said[-1].strip())
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def old_on_media(t, x):
+    """The replaced original on media goes, its record stays; or it is kept whole, for NOT_READ_THROUGH and nothing else."""
+    def old():
+        return [s for s in t.item(x)["library"]["sources"] if s["state"] != "present"]
+
+    def dealt_with():
+        got = old()
+        return len(got) == 1 and (got[0]["state"] == "deleted" or got[0]["state"] == "superseded" and check_names(t, got[0]["id"]))
+    try:
+        t.s.wait("the replaced original on media is dealt with", dealt_with, 300, 5)
+    except Stopped as e:
+        t.holds(f"{x}: its old original is dealt with", False, f"{e}: {old()}")
+        return
+    [source] = old()
+    folder, files = f"movies/{x.id[:2]}/{x.id}", t.s.tree("media")
+    record = f"{folder}/sources/{source['id']}/source.json"
+    t.holds(f"{x}: the record of its old original is there", record in files, record)
+    left = [p for p in files if p in {f"{folder}/versions/{v}/original.mkv" for v in x.old}]
+    if source["state"] == "deleted":
+        t.holds(f"{x}: its old original is retired, its file gone", not left, left)
+        return
+    t.holds(f"{x}: its old original is kept, its file there", len(left) == 1, {"source": source, "files": left})
+    names = check_names(t, source["id"])
+    if t.holds(f"{x}: its old original is kept only because the whole title was not read through",
+               names and set(names.values()) == {NOT_READ_THROUGH}, {"source": source, "the check names": names}):
+        t.notes.append("not retired: zaentrum/transcoder#12")
 
 
 def old_ones(t, better):
@@ -570,13 +624,7 @@ def old_ones(t, better):
         return {s["id"]: [s["state"], s["hold"], s["error"]] for s in t.item(x)["library"]["sources"]}
     on = {x.storage: x for x in better}
     if "media" in on:
-        def gone():
-            return any(s[0] == "deleted" for s in sources(on["media"]).values())
-        try:
-            t.s.wait("the replaced original on media is retired", gone, 300, 5)
-            t.holds(f"{on['media']}: its old original is retired", True)
-        except Stopped as e:
-            t.holds(f"{on['media']}: its old original is retired", False, f"{e}: {sources(on['media'])}")
+        t.part(f"the old original of {on['media']}", old_on_media, t, on["media"])
     if "fast" in on:
         got = sources(on["fast"])
         kept = [p for p in t.s.tree("fast") if on["fast"].id in p and p.endswith("/original.mkv")]
@@ -762,7 +810,8 @@ def main():
         (stack.out / "containers.txt").write_text(stack.compose("ps", "-a", check=False).stdout)
         stack.down()
     lines = [f"## {args.scenario}: " + (f"{len(test.faults)} faults" if test.faults else "passed"), "",
-             f"{test.held} checks held, {(time.time() - began) / 60:.0f} minutes", "", "| Service | Version |", "|---|---|",
+             f"{test.held} checks held, {(time.time() - began) / 60:.0f} minutes", "",
+             *(line for note in test.notes for line in (note, "")), "| Service | Version |", "|---|---|",
              *(f"| {n} | {v} |" for n, v in shown.items()), ""]
     for what, why in test.faults:
         lines += [f"**{what}**", "", "```", why[:1500], "```", ""]
