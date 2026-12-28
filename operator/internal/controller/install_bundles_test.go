@@ -53,7 +53,7 @@ var sinceThePin = []string{
 	"spec.databases.keycloak:pattern", "spec.databases.keycloak:maxLength",
 	"spec.databases.portal:pattern", "spec.databases.portal:maxLength",
 	"spec.databases.external.host:pattern", "spec.databases.external.sslmode:enum",
-	"spec.identity.mobileRedirectUris", "spec.mail", "spec.alerts", "spec.automations","status.certificate", "status.components.notReadySince", "status.components.stalled", "status.backup.request", "status.backup.running",
+	"spec.identity.mobileRedirectUris", "spec.mail", "spec.alerts", "spec.automations", "status.certificate", "status.components.notReadySince", "status.components.stalled", "status.backup.request", "status.backup.running",
 	"status.storage", "status.backup.sets", "spec.storage.libraryVolumes",
 	"spec.backup.timeZone", "status.backup.timeZone", "status.backup.nextRun", "status.backup.timeZoneRefused", "status.backup.schedule",
 	"status.backup.held", "status.backup.pruningHeld",
