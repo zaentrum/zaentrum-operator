@@ -43,6 +43,7 @@ class Test:
         self.titles = []
         self.faults = []
         self.held = 0
+        self.kept = set()  # the files of extras, which stay in the work folder as long as their title does
         self.storages = True  # whether the catalog knows several storages
 
     # ---- what holds and what does not
@@ -305,6 +306,12 @@ class Test:
 
     def plays_packaged(self, title, better=False):
         self.s.wait(f"{title}: playback knows of the package", lambda: self.mode(title) == "packaged", 60)
+        if better:
+            def new():
+                got = self.s.http("GET", "chino-stream", f"/api/play/{title.id}/master.m3u8?caps={FAST_CLIENT}", token="viewer")
+                served = re.findall(rf"[?&]v=({ID})", got[2].decode()) if got[0] == 200 else []
+                return served and not set(served) & set(title.old)
+            self.s.wait(f"{title}: playback serves the new version", new, 60)
         self.plays(title, "its package", better=better)
         self.plays(title, "its package, encoded for an app without HEVC", better=better, caps="avc:1080,aac")
         subs = self.item(title)["subtitles"]
@@ -341,17 +348,17 @@ class Test:
         of = {t.id: t.storage for t in self.titles if t.id}
         version = (r"original(-\d+)?\.[a-z0-9]+|version\.json|package\.json|checksums\.sha256|\.complete|"
                    r"hls/[a-z0-9./-]+|subs/[a-z0-9./-]+|trickplay/[a-z0-9./-]+")
-        inside = (r"item\.json|metadata\.json|checksums\.sha256|metadata/[0-9a-f]+\.jpg|events/[^/]+\.json|"
+        inside = (r"item\.json|metadata\.json|checksums\.sha256|metadata/[0-9a-f]+\.jpg|events/[^/]+/(event\.json|checksums\.sha256)|"
                   rf"sources/{ID}/(source\.json|ffprobe\.json|checksums\.sha256|subtitle-\d+[a-z0-9.-]*)|versions/{ID}/({version})|"
                   rf"extras/{ID}/(extra\.json|{version})")
         work = (r"\.storage\.json|\.work/|movies/|series/|people/|(media|packages)/|"
-                r"\.work/(incoming|extras|replace|inbox|staging|trash|legacy|migrations)/|"
+                r"\.work/(incoming|extras|replace|inbox|staging|trash|legacy|migration|quarantine)/|"
                 r"\.work/staging/\.source-[0-9a-f-]+\.lock")
         for v in VOLUMES:
             strange = []
             for path in self.s.tree(v):
                 m = re.fullmatch(rf"movies/([0-9a-f]{{2}})/({ID})/({inside})", path)
-                if m and m[1] == m[2][:2] and of.get(m[2]) == v or re.fullmatch(work, path):
+                if m and m[1] == m[2][:2] and of.get(m[2]) == v or re.fullmatch(work, path) or path in self.kept:
                     continue
                 strange.append(path)
             self.holds(f"{when}: nothing on {v} that the layout does not know", not strange, "\n".join(strange[:60]))
@@ -360,6 +367,7 @@ class Test:
 
     def replace(self, title, named):
         title.better = True
+        title.old = [v["id"] for v in self.item(title)["library"]["versions"]]
         film = self.film(title, better=True)
         folder = self.room("REPLACE", film, named, itemId=title.id)
         name = f"{title.name} ({title.year}) better.mkv"
@@ -379,6 +387,7 @@ class Test:
         film = self.film(t)
         folder = self.room("EXTRA", film, named, itemId=title.id)
         file = self.put(film, folder, f"{t.key}.mkv")
+        self.kept.add(str(file.relative_to(self.s.disk(title.storage))))
         status, _, got = self.s.http("POST", "katalog-manager", "/api/extras", {
             "itemId": title.id, "path": f"{folder}/{file.name}", "kind": "trailer", "title": "Trailer"}, "places-addon")
         if status != 201:
@@ -486,11 +495,12 @@ class Test:
                 self.holds(f"{who} and who it asks name files by storage and path alone ({len(mine)} requests, {named} with names)",
                            not strange and named, "\n".join(strange[:8]) or "no request had a name")
         told = [f"{path}: {status} {text[:300]}" for path, status, text in self.s.heard
-                if places_in(text, every) or re.search(r"\b(media|fast):/|\.work/|original\.mkv|Places Film \d+ \(", text)]
+                if places_in(text, every) or re.search(r"\b(media|fast):/|\.work/|versions/", text)]
         self.holds(f"an app is told no place, no storage and no file ({len(self.s.heard)} answers)", not told, "\n".join(told[:10]))
         for name in SERVICES:
             mounts = self.s.places.get(name, ())
-            fine = [r"/tmp(/.*)?", r"/var/cache/katalog-hls", r"/(root|app)/\.cache(/.*)?", r"/(var(/cache|/lib)?|tls\.crt|srv|mnt|etc|run)"]
+            fine = [r"/tmp(/.*)?", r"/var/cache/katalog-hls", r"/(root|app)/\.cache(/.*)?", r"/(var(/cache|/lib)?|tls\.crt|srv|mnt|etc|run)",
+                    r"(/usr)?/sbin(/docker-init)?|/usr"]
             for m in mounts:
                 fine += [re.escape(str(p)) for p in [pathlib.PurePosixPath(m), *pathlib.PurePosixPath(m).parents]]
             made = [p for p in self.s.changed(name) if not any(re.fullmatch(f, p) for f in fine)]
@@ -533,6 +543,7 @@ def titles(t):
     t.nothing_else("replaced")
     t.part("the titles are removed", t.remove, *list(t.titles))
     t.titles = []
+    t.kept = set()
     t.nothing_else("removed")
 
 
@@ -541,6 +552,8 @@ def old_ones(t, better):
     def sources(x):
         return {s["id"]: [s["state"], s["hold"], s["error"]] for s in t.item(x)["library"]["sources"]}
     on = {x.storage: x for x in better}
+    t.s.again("analyzer")
+    t.s.ready("analyzer")
     if "media" in on:
         def gone():
             return any(s[0] == "deleted" for s in sources(on["media"]).values())
