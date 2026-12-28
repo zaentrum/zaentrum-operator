@@ -196,6 +196,18 @@ spec:
           value: {{ $days | quote }}
 {{- end }}
 {{- end }}
+{{- /* timeZone (values.yaml): set, portal-api is given it; empty, nothing.
+       What the Zaentrum resource refuses is refused here, and whether the
+       name exists is portal-api's to say. */}}
+{{- if not (kindIs "invalid" .Values.timeZone) }}
+{{- $zone := toString .Values.timeZone }}
+{{- if not (and (kindIs "string" .Values.timeZone) (le (len $zone) 64) (regexMatch "^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)?$" $zone)) }}{{ fail (printf "timeZone is a name of the time zone database, such as Europe/Zurich, of at most 64 characters, not %s" (toJson .Values.timeZone)) }}{{ end }}
+{{- if $zone }}
+        # The platform's time zone (timeZone).
+        - name: PORTAL_TIME_ZONE
+          value: {{ $zone | quote }}
+{{- end }}
+{{- end }}
         # The platform's public address, mail or not: the links in a mail
         # start with it, and a pass portal-api hands an addon names its origin
         # as its issuer (chino, chapter 19, 19.4.2).

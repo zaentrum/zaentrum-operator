@@ -1308,6 +1308,15 @@ spec:
                       when an external PV backs it (e.g. the demo's NFS export). Default true.
                     type: boolean
                 type: object
+              timeZone:
+                description: |-
+                  TimeZone is the platform's time zone, a name of the time zone database
+                  such as Europe/Zurich: portal-api reads a schedule and a time of day in
+                  it, and judges whether it knows the name. Unset: UTC. The backups have a
+                  zone of their own, spec.backup.timeZone.
+                maxLength: 64
+                pattern: ^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)?$
+                type: string
               tls:
                 description: |-
                   TLS serves the hosts over https with a certificate of the platform's own:

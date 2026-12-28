@@ -196,6 +196,12 @@ automations: {}
   # enabled: true          # true | false; unset: false, the runner is off
   # runsKeptDays: 90       # 7..365, how many days runs are kept; unset: 90
 
+# The platform's time zone, as spec.timeZone of the Zaentrum resource: a name
+# of the time zone database, e.g. Europe/Zurich, in which portal-api reads a
+# schedule and a time of day (PORTAL_TIME_ZONE). Empty: UTC. Not the backups'
+# zone, which is backup.timeZone.
+timeZone: ""
+
 # Event streaming: the bundled broker, or a shared external cluster (per-tenant
 # topic prefix + mTLS). External mode skips the bundled kafka entirely.
 eventStreaming:

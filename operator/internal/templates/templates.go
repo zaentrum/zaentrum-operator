@@ -516,6 +516,7 @@ func (v Values) chartValues() map[string]interface{} {
 		"backup":      backup,
 		"mail":        v.mailValues(),
 		"automations": v.automationsValues(),
+		"timeZone":    spec.TimeZone,
 		"services":    services,
 		// The resource the chart is rendered for: the ConfigMap that says what
 		// made the sets names it, and with it the chart renders the Jobs the

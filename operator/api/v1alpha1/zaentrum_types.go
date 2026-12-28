@@ -898,6 +898,15 @@ type ZaentrumSpec struct {
 	// +optional
 	Automations *AutomationsSpec `json:"automations,omitempty"`
 
+	// TimeZone is the platform's time zone, a name of the time zone database
+	// such as Europe/Zurich: portal-api reads a schedule and a time of day in
+	// it, and judges whether it knows the name. Unset: UTC. The backups have a
+	// zone of their own, spec.backup.timeZone.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)?$`
+	// +optional
+	TimeZone string `json:"timeZone,omitempty"`
+
 	// Update configures Stage-2 auto-update.
 	// +optional
 	Update UpdateSpec `json:"update,omitempty"`

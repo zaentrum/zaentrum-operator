@@ -1413,6 +1413,19 @@ of the two changes. The chart's values have the same names and ranges
 an update leaves a resource as it is, with it or without. Under plain Helm set
 `automations.enabled` yourself.
 
+### The platform's time zone (`spec.timeZone`)
+
+| Field | Values | Left out |
+|---|---|---|
+| `timeZone` | a name of the time zone database, such as `Europe/Zurich`; at most 64 characters | `UTC` |
+
+A schedule and a time of day are read in it
+([operations](https://github.com/zaentrum/zaentrum/blob/main/spec/portal/operations.md#the-switch-in-the-resource)).
+portal-api is given it where it is set (`PORTAL_TIME_ZONE`) and starts again when
+it changes. It judges whether the name exists: the resource and the chart check
+its characters alone. The chart's value is `timeZone`. It is not the backups'
+zone, `spec.backup.timeZone`.
+
 ### The media pipeline (`spec.pipeline`)
 
 `features.pipeline` runs the workers that make a title playable everywhere:
