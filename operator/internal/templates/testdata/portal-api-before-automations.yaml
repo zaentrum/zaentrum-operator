@@ -1,0 +1,161 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: portal-api
+    app.kubernetes.io/part-of: zaentrum
+    component: portal
+    role: backend
+  name: portal-api
+  namespace: zaentrum
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: portal-api
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: portal-api
+        app.kubernetes.io/part-of: zaentrum
+        component: portal
+        role: backend
+    spec:
+      containers:
+      - env:
+        - name: SERVER_PORT
+          value: "8080"
+        - name: OIDC_ISSUER
+          value: http://zaentrum.localhost/auth/realms/zaentrum
+        - name: OIDC_AUDIENCE
+          value: chino
+        - name: PORTAL_ADMIN_ROLE
+          value: zaentrum-admin
+        - name: PORTAL_PEOPLE_KEYCLOAK_URL
+          value: http://keycloak:80/auth
+        - name: PORTAL_PEOPLE_REALM
+          value: zaentrum
+        - name: PORTAL_PEOPLE_CLIENT_ID
+          value: zaentrum-people
+        - name: PORTAL_PEOPLE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: client-secret
+              name: zaentrum-people
+              optional: true
+        - name: PORTAL_PASSWORD_POLICY
+          value: length(8) and notUsername and notEmail
+        - name: PORTAL_ACCOUNT_DELETION_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: deletion-token
+              name: zaentrum-people
+              optional: true
+        - name: PORTAL_CHINO_API_URL
+          value: http://chino-api
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              key: user
+              name: zaentrum-db
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: zaentrum-db
+        - name: PG_URL
+          value: postgres://$(DB_USER):$(DB_PASSWORD)@postgres:5432/portal?sslmode=disable
+        - name: PORTAL_PUBLIC_URL
+          value: http://zaentrum.localhost
+        - name: PUBLIC_ORIGIN
+          value: http://zaentrum.localhost
+        - name: PORTAL_PASS_KEY_FILE
+          value: /var/run/secrets/zaentrum/pass/key
+        - name: KAFKA_BROKERS
+          value: kafka:9092
+        - name: KAFKA_TOPIC_PREFIX
+          value: stube.
+        image: ghcr.io/zaentrum/portal-api:latest
+        imagePullPolicy: Always
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /actuator/health/liveness
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 30
+          timeoutSeconds: 2
+        name: app
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /actuator/health/readiness
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 3
+          periodSeconds: 10
+          timeoutSeconds: 2
+        resources:
+          limits:
+            cpu: 200m
+            memory: 128Mi
+          requests:
+            cpu: 20m
+            memory: 32Mi
+        volumeMounts:
+        - mountPath: /var/run/secrets/zaentrum/pass
+          name: pass-key
+          readOnly: true
+      initContainers:
+      - args:
+        - |
+          until pg_isready -h postgres -U "$PGUSER" >/dev/null 2>&1; do echo "waiting for postgres…"; sleep 2; done
+          MAINT="postgresql://$PGUSER:$PGPASSWORD@postgres:5432/zaentrum"
+          if printf '%s\n' "SELECT 1 FROM pg_database WHERE datname = :'db';" | psql "$MAINT" -tA -v "db=$DATABASE" | grep -q 1; then
+            echo "portal DB already exists"
+          else
+            echo "creating portal DB…"
+            printf '%s\n' 'CREATE DATABASE :"db";' | psql "$MAINT" -v ON_ERROR_STOP=1 -v "db=$DATABASE"
+          fi
+        command:
+        - /bin/sh
+        - -c
+        env:
+        - name: DATABASE
+          value: portal
+        - name: PGUSER
+          valueFrom:
+            secretKeyRef:
+              key: user
+              name: zaentrum-db
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: zaentrum-db
+        image: postgres:16-alpine
+        name: create-db
+      securityContext:
+        fsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: portal-api
+      volumes:
+      - name: pass-key
+        secret:
+          defaultMode: 288
+          optional: true
+          secretName: zaentrum-portal-pass

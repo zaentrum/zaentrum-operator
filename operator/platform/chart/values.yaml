@@ -186,6 +186,14 @@ mail:
   secretVersion: ""
   alertsTo: []             # at most 10 addresses that get every alert mail
 
+# The switch of the platform's automations, as spec.automations of the Zaentrum
+# resource. portal-api is given what is set here and nothing else
+# (PORTAL_AUTOMATIONS_*). Both are left unset: this file's values reach an
+# updated release too, and an update switches nothing on.
+automations: {}
+  # enabled: true          # true | false; unset: false, the runner is off
+  # runsKeptDays: 90       # 7..365, how many days runs are kept; unset: 90
+
 # Event streaming: the bundled broker, or a shared external cluster (per-tenant
 # topic prefix + mTLS). External mode skips the bundled kafka entirely.
 eventStreaming:

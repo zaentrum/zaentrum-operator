@@ -513,14 +513,33 @@ func (v Values) chartValues() map[string]interface{} {
 		"verification": map[string]interface{}{
 			"enabled": derefBool(spec.Verification.Enabled, true),
 		},
-		"backup":   backup,
-		"mail":     v.mailValues(),
-		"services": services,
+		"backup":      backup,
+		"mail":        v.mailValues(),
+		"automations": v.automationsValues(),
+		"services":    services,
 		// The resource the chart is rendered for: the ConfigMap that says what
 		// made the sets names it, and with it the chart renders the Jobs the
 		// operator measures the volumes with (templates/storage.yaml).
 		"platform": v.platformValues(),
 	}
+}
+
+// automationsValues maps spec.automations onto the chart's automations values:
+// what the resource sets and nothing else, so that portal-api is given nothing
+// the resource does not say.
+func (v Values) automationsValues() map[string]interface{} {
+	out := map[string]interface{}{}
+	a := v.cr.Spec.Automations
+	if a == nil {
+		return out
+	}
+	if a.Enabled != nil {
+		out["enabled"] = *a.Enabled
+	}
+	if a.RunsKeptDays != 0 {
+		out["runsKeptDays"] = int(a.RunsKeptDays)
+	}
+	return out
 }
 
 // platformValues are the resource's name and uid and, for the ConfigMap

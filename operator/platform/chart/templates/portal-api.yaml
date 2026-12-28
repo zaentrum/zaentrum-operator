@@ -177,6 +177,25 @@ spec:
           value: {{ . | quote }}
 {{- end }}
 {{- end }}
+{{- /* automations.* (values.yaml): portal-api is given what is set and nothing
+       else, so that an install that says nothing of them renders as before.
+       What the Zaentrum resource refuses is refused here. */}}
+{{- if not (kindIs "invalid" .Values.automations) }}
+{{- if not (kindIs "map" .Values.automations) }}{{ fail (printf "automations is a map of enabled and runsKeptDays, not %s" (toJson .Values.automations)) }}{{ end }}
+{{- if not (kindIs "invalid" .Values.automations.enabled) }}
+{{- if not (kindIs "bool" .Values.automations.enabled) }}{{ fail (printf "automations.enabled is true or false, not %s" (toJson .Values.automations.enabled)) }}{{ end }}
+        # The runner of automations (automations.enabled).
+        - name: PORTAL_AUTOMATIONS_ENABLED
+          value: {{ .Values.automations.enabled | toString | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" .Values.automations.runsKeptDays) }}
+{{- $days := toJson .Values.automations.runsKeptDays }}
+{{- if not (and (regexMatch "^[0-9]+$" $days) (ge (atoi $days) 7) (le (atoi $days) 365)) }}{{ fail (printf "automations.runsKeptDays is a whole number from 7 to 365, not %s" $days) }}{{ end }}
+        # How many days the runs of automations are kept.
+        - name: PORTAL_AUTOMATIONS_RUNS_KEPT_DAYS
+          value: {{ $days | quote }}
+{{- end }}
+{{- end }}
         # The platform's public address, mail or not: the links in a mail
         # start with it, and a pass portal-api hands an addon names its origin
         # as its issuer (chino, chapter 19, 19.4.2).
