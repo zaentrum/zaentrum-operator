@@ -843,10 +843,10 @@ spec:
                           description: |-
                             Name is the volume's name, as a library's folder is written with it
                             (archive:/films): 1 to 30 lowercase letters, digits and hyphens, the first
-                            a letter, and not media.
+                            a letter, the last a letter or a digit, and not media.
                           maxLength: 30
                           minLength: 1
-                          pattern: ^[a-z][a-z0-9-]*$
+                          pattern: ^[a-z]([a-z0-9-]*[a-z0-9])?$
                           type: string
                           x-kubernetes-validations:
                           - message: media is the name of the media library's own

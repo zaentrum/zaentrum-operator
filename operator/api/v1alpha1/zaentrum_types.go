@@ -178,10 +178,10 @@ type StorageSpec struct {
 type LibraryVolume struct {
 	// Name is the volume's name, as a library's folder is written with it
 	// (archive:/films): 1 to 30 lowercase letters, digits and hyphens, the first
-	// a letter, and not media.
+	// a letter, the last a letter or a digit, and not media.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=30
-	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9-]*$`
+	// +kubebuilder:validation:Pattern=`^[a-z]([a-z0-9-]*[a-z0-9])?$`
 	// +kubebuilder:validation:XValidation:rule="self != 'media'",message="media is the name of the media library's own volume"
 	Name string `json:"name"`
 

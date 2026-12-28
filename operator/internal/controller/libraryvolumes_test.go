@@ -395,10 +395,10 @@ func TestLC4TheSchemaOfAVolume(t *testing.T) {
 	pattern, _ := dig(name, "pattern").(string)
 	require.NotEmpty(t, pattern)
 	re := regexp.MustCompile(pattern)
-	for _, ok := range []string{"a", "archive", "films-2", "a-", strings.Repeat("a", 30)} {
+	for _, ok := range []string{"a", "archive", "films-2", strings.Repeat("a", 30), strings.Repeat("a", 29) + "9"} {
 		assert.True(t, re.MatchString(ok), ok)
 	}
-	for _, bad := range []string{"", "2films", "-a", "Films", "a_b", "a/b", "..", "a.b", "a b", "a\n"} {
+	for _, bad := range []string{"", "2films", "-a", "fast-", "Films", "a_b", "a/b", "..", "a.b", "a b", "a\n"} {
 		assert.False(t, re.MatchString(bad), "%q", bad)
 	}
 	for _, f := range []string{"name", "claimName"} {
