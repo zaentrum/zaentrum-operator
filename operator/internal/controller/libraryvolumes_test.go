@@ -251,6 +251,134 @@ func TestTheRollingUpdateGoesBeforeTheApplyThatNamesRecreate(t *testing.T) {
 	assert.Equal(t, appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}, dep.Spec.Strategy)
 }
 
+// rollingDeployment is a Deployment as it runs before further volumes: rolled.
+func rollingDeployment(name string) *appsv1.Deployment {
+	surge := intstr.FromInt32(1)
+	return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: verifyNS},
+		Spec: appsv1.DeploymentSpec{Strategy: appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge}}}}
+}
+
+// mergesDeployments records the merge patches of Deployments, which only the
+// step before the apply sends, and refuses them with refuse when that is set.
+func mergesDeployments(c client.WithWatch, names *[]string, refuse error) client.WithWatch {
+	return interceptor.NewClient(c, interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*appsv1.Deployment); ok && patch.Type() == types.MergePatchType {
+				*names = append(*names, obj.GetName())
+				if refuse != nil {
+					return refuse
+				}
+			}
+			return cl.Patch(ctx, obj, patch, opts...)
+		}})
+}
+
+// The step before the apply patches the catalog's running Deployment and no
+// other, however they are rolled, and once: a pass over what is by Recreate
+// already sends nothing.
+func TestOnlyTheCatalogsRollingUpdateIsTakenOffAndOnce(t *testing.T) {
+	clock := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	z := verifyCR()
+	z.Spec.Storage.LibraryVolumes = volumesOf("archive", "media-archive")
+	r, c := reconcileEnv(t, z, &clock, boundClaim("media-archive"),
+		rollingDeployment("katalog-manager-api"), rollingDeployment("chino-stream"))
+	var patched []string
+	r.Client = mergesDeployments(c, &patched, nil)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: verifyNS, Name: "zaentrum"}}
+	_, err := r.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"katalog-manager-api"}, patched, "the first pass")
+
+	patched = nil
+	_, err = r.Reconcile(context.Background(), req)
+	require.NoError(t, err)
+	assert.Empty(t, patched, "the second pass")
+}
+
+// A pass that cannot read the catalog's Deployment, or cannot patch it, ends
+// with that error: it does not go on to an apply the API server would refuse.
+func TestTheStepBeforeTheApplyEndsThePassOnAnError(t *testing.T) {
+	const catalog = "katalog-manager-api"
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: verifyNS, Name: "zaentrum"}}
+	pass := func(t *testing.T, set func(r *ZaentrumReconciler, c client.WithWatch)) error {
+		t.Helper()
+		clock := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		z := verifyCR()
+		z.Spec.Storage.LibraryVolumes = volumesOf("archive", "media-archive")
+		r, c := reconcileEnv(t, z, &clock, boundClaim("media-archive"), rollingDeployment(catalog))
+		set(r, c)
+		_, err := r.Reconcile(context.Background(), req)
+		return err
+	}
+	t.Run("unreadable", func(t *testing.T) {
+		err := pass(t, func(r *ZaentrumReconciler, c client.WithWatch) {
+			r.APIReader = interceptor.NewClient(c, interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*appsv1.Deployment); ok && key.Name == catalog {
+						return errors.New("the API server is away")
+					}
+					return cl.Get(ctx, key, obj, opts...)
+				}})
+		})
+		assert.ErrorContains(t, err, "read Deployment "+catalog+": the API server is away")
+	})
+	t.Run("refused", func(t *testing.T) {
+		var patched []string
+		err := pass(t, func(r *ZaentrumReconciler, c client.WithWatch) {
+			r.Client = mergesDeployments(c, &patched, errors.New("refused by a webhook"))
+		})
+		assert.ErrorContains(t, err, "update Deployment "+catalog+" by Recreate: refused by a webhook")
+	})
+}
+
+// Taking the last volume out updates side by side, on purpose: the new instance
+// has no access to that storage, and an old one that hangs on it could never
+// end, so waiting for it would keep the catalog down.
+func TestTakingTheLastVolumeOutUpdatesSideBySide(t *testing.T) {
+	for how, takeOut := range map[string]func(t *testing.T, c client.WithWatch, key types.NamespacedName){
+		"taken off the list": func(t *testing.T, c client.WithWatch, key types.NamespacedName) {
+			var z zaentrumv1alpha1.Zaentrum
+			require.NoError(t, c.Get(context.Background(), key, &z))
+			z.Spec.Storage.LibraryVolumes = nil
+			require.NoError(t, c.Update(context.Background(), &z))
+		},
+		"claim gone": func(t *testing.T, c client.WithWatch, _ types.NamespacedName) {
+			require.NoError(t, c.Delete(context.Background(), boundClaim("media-archive")))
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			clock := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+			z := verifyCR()
+			z.Spec.Storage.LibraryVolumes = volumesOf("archive", "media-archive")
+			r, c := reconcileEnv(t, z, &clock, boundClaim("media-archive"))
+			req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: verifyNS, Name: "zaentrum"}}
+			catalog := func() (appsv1.DeploymentStrategyType, int) {
+				t.Helper()
+				_, err := r.Reconcile(context.Background(), req)
+				require.NoError(t, err)
+				var dep appsv1.Deployment
+				require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: verifyNS, Name: "katalog-manager-api"}, &dep))
+				further := 0
+				for _, v := range dep.Spec.Template.Spec.Volumes {
+					if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == "media-archive" {
+						further++
+					}
+				}
+				return dep.Spec.Strategy.Type, further
+			}
+			strategy, further := catalog()
+			assert.Equal(t, appsv1.RecreateDeploymentStrategyType, strategy)
+			assert.Equal(t, 1, further)
+
+			takeOut(t, c, req.NamespacedName)
+			strategy, further = catalog()
+			assert.Equal(t, appsv1.RollingUpdateDeploymentStrategyType, strategy, "the update that drops the volume")
+			assert.Zero(t, further, "the new instance has no access to that storage")
+		})
+	}
+}
+
 // The schema holds a volume's name and claim to what the chart takes.
 func TestLC4TheSchemaOfAVolume(t *testing.T) {
 	versions, _ := dig(zaentrumCRDSpec(t, canonicalCRD), "versions").([]any)

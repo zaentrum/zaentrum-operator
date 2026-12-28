@@ -1318,6 +1318,10 @@ while an update starts the new pod. Where a mounted volume's server is away
 during an update, the catalog stays down until the server is back or the volume
 is taken off the list.
 
+Taking the last volume out updates side by side again: the new instance has no
+access to that storage. An old one that hangs on it could never end, so waiting
+for it would keep the catalog down.
+
 - A claim whose storage class binds on first use (`WaitForFirstConsumer`) stays
   `Pending`, as no workload names it before it is bound: bind it first with a pod
   of its own that mounts it once.

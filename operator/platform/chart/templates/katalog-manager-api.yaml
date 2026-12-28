@@ -18,6 +18,9 @@ spec:
 {{- if include "z.libraryVolumes" . | fromJsonArray }}
     # With further volumes for the libraries one instance of the catalog runs
     # at a time: an update ends the old pod before it starts the new one.
+    # Taking the last volume out updates side by side again: the new instance has
+    # no access to that storage. An old one that hangs on it could never end, so
+    # waiting for it would keep the catalog down.
     type: Recreate
 {{- else }}
     rollingUpdate:
