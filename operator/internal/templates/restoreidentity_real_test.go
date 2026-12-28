@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -390,6 +391,12 @@ func (i *realInstall) holdsDumps(backups string) {
 		}
 		c.Env = append(env, corev1.EnvVar{Name: "RETENTION", Value: "2"}, corev1.EnvVar{Name: "PLATFORM_UID", Value: thisUID},
 			corev1.EnvVar{Name: key, Value: time.Now().Add(-84 * time.Hour).UTC().Format(time.RFC3339)})
+		// A dump is named by its second, and a backup refuses a name that is
+		// there: the second of the newest one has to be over.
+		names := strings.Fields(inVolume("ls"))
+		newest, err := time.Parse("2006-01-02T15-04-05Z", slices.Max(names))
+		require.NoError(i.t, err)
+		time.Sleep(time.Until(newest.Add(time.Second)))
 		code, message := i.run(pod, BackupContainer)
 		require.Zero(i.t, code, message)
 		var s prunedSummary
