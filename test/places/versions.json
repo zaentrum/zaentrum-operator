@@ -1,12 +1,12 @@
 {
   "under test": {
-    "katalog-manager": "file-names",
-    "katalog-api": "file-names",
-    "analyzer": "file-names",
-    "transcoder": "file-names",
-    "packager": "file-names",
-    "chino-stream": "file-names",
-    "live-worker": "file-names"
+    "katalog-manager": "main",
+    "katalog-api": "main",
+    "analyzer": "main",
+    "transcoder": "main",
+    "packager": "main",
+    "chino-stream": "main",
+    "live-worker": "main"
   },
   "released": "image:v0.7.0"
 }
