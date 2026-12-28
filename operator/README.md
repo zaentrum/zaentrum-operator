@@ -1312,6 +1312,12 @@ listed is mounted, and else false (`ClaimNotFound`), naming the claims and why.
 A volume that comes or goes starts those workloads again, and stops an encode
 that runs.
 
+With a volume mounted, the Deployment of katalog-manager's API is updated by
+`Recreate`: one instance of the catalog runs at a time, and it does not answer
+while an update starts the new pod. Where a mounted volume's server is away
+during an update, the catalog stays down until the server is back or the volume
+is taken off the list.
+
 - A claim whose storage class binds on first use (`WaitForFirstConsumer`) stays
   `Pending`, as no workload names it before it is bound: bind it first with a pod
   of its own that mounts it once.

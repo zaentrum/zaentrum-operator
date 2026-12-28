@@ -365,6 +365,15 @@ func (r *ZaentrumReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 	}
 
+	// A Deployment the render now updates by Recreate (the catalog's, with
+	// further volumes) loses its rolling update first (recreate.go).
+	if err := r.dropRollingUpdates(ctx, objs); err != nil {
+		r.setApplied(&z, metav1.ConditionFalse, "ApplyFailed", err.Error())
+		z.Status.Phase = "Error"
+		_ = r.patchStatus(ctx, &z)
+		return ctrl.Result{}, err
+	}
+
 	// Apply each object via server-side apply with our field manager. Set the
 	// Zaentrum as owner on namespaced resources so they GC with the CR (the
 	// cluster-scoped Namespace cannot carry a namespaced owner ref, so skip it).

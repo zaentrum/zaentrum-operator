@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -214,6 +215,40 @@ func TestLC4ReconcileFollowsTheClaim(t *testing.T) {
 	require.NoError(t, c.Delete(ctx, boundClaim("media-archive")))
 	roots, condition = pass()
 	assert.Equal(t, []string{one, "ClaimNotFound"}, []string{roots, condition}, "the claim is gone")
+}
+
+// Through Reconcile: once a volume is mounted the catalog's running rolling
+// update is dropped before the apply that names Recreate, so the apply goes
+// through where another field manager co-owns it. The fake refuses the two
+// together, as the API server does with what server-side apply would keep.
+func TestTheRollingUpdateGoesBeforeTheApplyThatNamesRecreate(t *testing.T) {
+	const catalog = "katalog-manager-api"
+	clock := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	z := verifyCR()
+	z.Spec.Storage.LibraryVolumes = volumesOf("archive", "media-archive")
+	surge := intstr.FromInt32(1)
+	rolling := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: catalog, Namespace: verifyNS},
+		Spec: appsv1.DeploymentSpec{Strategy: appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge}}}}
+	r, c := reconcileEnv(t, z, &clock, boundClaim("media-archive"), rolling)
+	key := types.NamespacedName{Namespace: verifyNS, Name: catalog}
+	r.Client = interceptor.NewClient(c, interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if patch.Type() == types.ApplyPatchType && obj.GetName() == catalog &&
+				obj.GetObjectKind().GroupVersionKind().Kind == "Deployment" {
+				var live appsv1.Deployment
+				if err := cl.Get(ctx, key, &live); err == nil && live.Spec.Strategy.RollingUpdate != nil {
+					return errors.New("spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy type is 'Recreate'")
+				}
+			}
+			return cl.Patch(ctx, obj, patch, opts...)
+		}})
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: verifyNS, Name: "zaentrum"}})
+	require.NoError(t, err)
+	var dep appsv1.Deployment
+	require.NoError(t, c.Get(context.Background(), key, &dep))
+	assert.Equal(t, appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}, dep.Spec.Strategy)
 }
 
 // The schema holds a volume's name and claim to what the chart takes.

@@ -7,9 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	zaentrumv1alpha1 "github.com/zaentrum/zaentrum-operator/operator/api/v1alpha1"
@@ -133,6 +135,29 @@ func TestLC4EveryWorkloadOfTheLibraryMountsTheVolumes(t *testing.T) {
 			want = "archive=" + at + "archive,null=" + at + "null," + longest + "=" + at + longest
 		}
 		assert.Equal(t, want, envByName(pod.Containers[0])["LIBRARY_VOLUMES"].Value, app)
+	}
+}
+
+// With a further volume one instance of the catalog runs at a time: its API's
+// Deployment is updated by Recreate. Without one it is rolled as before, and
+// no other Deployment changes with the volumes.
+func TestTheCatalogRunsOnceAtATimeWithFurtherVolumes(t *testing.T) {
+	volume := zaentrumv1alpha1.LibraryVolume{Name: "archive", ClaimName: "media-archive"}
+	one, two := renderVolumes(t), renderVolumes(t, volume)
+	surge, unavailable := intstr.FromInt32(1), intstr.FromInt32(0)
+	rolling := appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType,
+		RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge, MaxUnavailable: &unavailable}}
+	recreate := appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	assert.Equal(t, rolling, typedDeployment(t, one, "katalog-manager-api").Spec.Strategy)
+	assert.Equal(t, recreate, typedDeployment(t, two, "katalog-manager-api").Spec.Strategy)
+	assert.Equal(t, recreate, typedDeployment(t, helmRender(t, map[string]interface{}{"storage": map[string]interface{}{
+		"libraryVolumes": []interface{}{map[string]interface{}{"name": "archive", "claimName": "media-archive"}}}}),
+		"katalog-manager-api").Spec.Strategy, "helm")
+	for _, o := range one {
+		if o.GetKind() != "Deployment" || o.GetName() == "katalog-manager-api" {
+			continue
+		}
+		assert.Equal(t, typedDeployment(t, one, o.GetName()).Spec.Strategy, typedDeployment(t, two, o.GetName()).Spec.Strategy, o.GetName())
 	}
 }
 
