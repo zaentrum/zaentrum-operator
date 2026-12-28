@@ -59,6 +59,10 @@ spec:
         # open the source.
         - name: MEDIA_ROOT
           value: {{ include "z.mediaRoots" . }}
+        # Where this workload has each volume a file's name can name
+        # (z.mediaVolumes): made from what the mounts below are made from.
+        - name: MEDIA_VOLUMES
+          value: {{ include "z.mediaVolumes" . }}
         - name: OIDC_ISSUER
           value: {{ include "z.issuer" . }}
         - name: OIDC_AUDIENCE
@@ -135,7 +139,7 @@ spec:
         volumeMounts:
         # ONE read-only mount of the media NFS export: serves source (/var/lib/katalog/media)
         # and the packager's shared HLS output (/var/lib/katalog/packages).
-        - mountPath: /var/lib/katalog
+        - mountPath: {{ include "z.mediaPath" . }}
           name: katalog-data
           readOnly: true
 {{- with include "z.libraryVolumeMounts" (dict "root" $ "readOnly" true) }}

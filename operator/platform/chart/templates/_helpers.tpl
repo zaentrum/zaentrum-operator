@@ -641,7 +641,8 @@ imagePullSecrets:
 {{- end -}}
 
 {{/* z.mediaClaimName — the PVC holding the media library; every media consumer
-     mounts it (addon charts read it as .Values.zaentrum.media.claimName). */}}
+     mounts it (addon charts read it as .Values.zaentrum.media.claimName, and the
+     further volumes' claims as .Values.zaentrum.media.storages). */}}
 {{- define "z.mediaClaimName" -}}media{{- end -}}
 
 {{/*
@@ -673,7 +674,15 @@ every workload that mounts the media library. Called with (dict "root" $), and
 "readOnly" true where that mount is read-only. Bare list items, nothing without
 a further volume: wrap call sites in `with`, as z.kafkaCertMount's.
 
+z.mediaPath, z.libraryVolumePath — where a workload has the media library, and
+where a further volume, called with its name. Every mount and every setting that
+names a volume's folder takes it from here.
+
 z.libraryVolumePaths — LIBRARY_VOLUMES: each name and where it is mounted.
+
+z.mediaVolumes — MEDIA_VOLUMES: every volume this workload mounts and where, the
+media library's by the name media. A service makes a file's name (the volume and
+the path on it) a path of its own by it.
 
 z.mediaRoots — every folder an original may lie under, the media library first,
 separated by a colon, as chino-stream and the live worker read them.
@@ -707,12 +716,14 @@ nor movies/ or series/ is a root: each is empty where nothing is wrong.
 {{- end -}}
 {{- $volumes | toJson -}}
 {{- end -}}
+{{- define "z.mediaPath" -}}/var/lib/katalog{{- end -}}
+{{- define "z.libraryVolumePath" -}}/var/lib/katalog-volumes/{{ . }}{{- end -}}
 {{- define "z.libraryVolumeMounts" -}}
 {{- $readOnly := .readOnly -}}
 {{- range $i, $v := include "z.libraryVolumes" .root | fromJsonArray -}}
 {{- if $i }}
 {{ end -}}
-- { name: library-{{ $v.name }}-data, mountPath: /var/lib/katalog-volumes/{{ $v.name }}{{ if $readOnly }}, readOnly: true{{ end }} }
+- { name: library-{{ $v.name }}-data, mountPath: {{ include "z.libraryVolumePath" $v.name }}{{ if $readOnly }}, readOnly: true{{ end }} }
 {{- end -}}
 {{- end -}}
 {{- define "z.libraryVolumeSources" -}}
@@ -727,17 +738,21 @@ nor movies/ or series/ is a root: each is empty where nothing is wrong.
 {{- define "z.libraryVolumePaths" -}}
 {{- $paths := list -}}
 {{- range include "z.libraryVolumes" . | fromJsonArray -}}
-{{- $paths = append $paths (printf "%s=/var/lib/katalog-volumes/%s" .name .name) -}}
+{{- $paths = append $paths (printf "%s=%s" .name (include "z.libraryVolumePath" .name)) -}}
 {{- end -}}
 {{- join "," $paths -}}
 {{- end -}}
+{{- define "z.mediaVolumes" -}}
+media={{ include "z.mediaPath" . }}
+{{- with include "z.libraryVolumePaths" . -}},{{ . }}{{- end -}}
+{{- end -}}
 {{- define "z.mediaRoots" -}}
-/var/lib/katalog
-{{- range include "z.libraryVolumes" . | fromJsonArray -}}:/var/lib/katalog-volumes/{{ .name }}{{- end -}}
+{{ include "z.mediaPath" . }}
+{{- range include "z.libraryVolumes" . | fromJsonArray -}}:{{ include "z.libraryVolumePath" .name }}{{- end -}}
 {{- end -}}
 {{- define "z.originalRoots" -}}
-/var/lib/katalog/media:/var/lib/katalog
-{{- range include "z.libraryVolumes" . | fromJsonArray -}}:/var/lib/katalog-volumes/{{ .name }}{{- end -}}
+{{ include "z.mediaPath" . }}/media:{{ include "z.mediaPath" . }}
+{{- range include "z.libraryVolumes" . | fromJsonArray -}}:{{ include "z.libraryVolumePath" .name }}{{- end -}}
 {{- end -}}
 
 {{/* z.workerOIDCExternalEnv — pipeline-worker client-credentials against an

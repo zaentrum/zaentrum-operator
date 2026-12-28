@@ -59,6 +59,10 @@ spec:
         # empty is a disk that is away, and its titles are waited for.
         - name: MEDIA_ROOTS
           value: {{ include "z.originalRoots" . }}
+        # Where this workload has each volume a file's name can name
+        # (z.mediaVolumes): made from what the mounts below are made from.
+        - name: MEDIA_VOLUMES
+          value: {{ include "z.mediaVolumes" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
@@ -127,7 +131,7 @@ spec:
         # source, /var/lib/katalog/packages is the shared HLS output. Mounting the same export
         # twice in one pod hard-hangs the in-tree NFS kubelet mount, so we never do that.
         - name: katalog-data
-          mountPath: /var/lib/katalog
+          mountPath: {{ include "z.mediaPath" . }}
 {{- with include "z.libraryVolumeMounts" (dict "root" $) }}
 {{ . | indent 8 }}
 {{- end }}
@@ -202,6 +206,10 @@ spec:
           value: http://katalog-manager-api
         - name: MEDIA_ROOTS
           value: {{ include "z.originalRoots" . }}
+        # Where this workload has each volume a file's name can name
+        # (z.mediaVolumes): made from what the mounts below are made from.
+        - name: MEDIA_VOLUMES
+          value: {{ include "z.mediaVolumes" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
@@ -281,7 +289,7 @@ spec:
         # ONE mount of the media NFS export at the parent dir: reads the transcoder's output
         # from /var/lib/katalog/packages (shared) and writes the HLS package back there.
         - name: katalog-data
-          mountPath: /var/lib/katalog
+          mountPath: {{ include "z.mediaPath" . }}
 {{- with include "z.libraryVolumeMounts" (dict "root" $) }}
 {{ . | indent 8 }}
 {{- end }}
@@ -361,6 +369,10 @@ spec:
           value: http://katalog-manager-api
         - name: MEDIA_ROOTS
           value: {{ include "z.originalRoots" . }}
+        # Where this workload has each volume a file's name can name
+        # (z.mediaVolumes): made from what the mounts below are made from.
+        - name: MEDIA_VOLUMES
+          value: {{ include "z.mediaVolumes" . }}
 {{- if eq .Values.identity.mode "external" }}
 {{ include "z.workerOIDCExternalEnv" . | indent 8 }}
 {{- else }}
@@ -467,7 +479,7 @@ spec:
         volumeMounts:
         # ONE mount of the media NFS export at the parent dir: reads source from
         # /var/lib/katalog/media, writes transcoded output to the shared /var/lib/katalog/packages.
-        - mountPath: /var/lib/katalog
+        - mountPath: {{ include "z.mediaPath" . }}
           name: katalog-data
 {{- with include "z.libraryVolumeMounts" (dict "root" $) }}
 {{ . | indent 8 }}

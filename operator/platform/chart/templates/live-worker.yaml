@@ -82,6 +82,10 @@ spec:
         # A source must lie under it: the library, where chino-stream has it.
         - name: LIVE_WORKER_MEDIA_ROOTS
           value: {{ include "z.mediaRoots" . }}
+        # Where this workload has each volume a file's name can name
+        # (z.mediaVolumes): made from what the mounts below are made from.
+        - name: MEDIA_VOLUMES
+          value: {{ include "z.mediaVolumes" . }}
         - name: LIVE_WORKER_GPU_SLOTS
           value: {{ $gpuSlots | quote }}
         - name: LIVE_WORKER_CPU_SLOTS
@@ -135,7 +139,7 @@ spec:
           {{- toYaml $res | nindent 10 }}
         volumeMounts:
         # The media export read-only, at the parent dir, as chino-stream mounts it.
-        - mountPath: /var/lib/katalog
+        - mountPath: {{ include "z.mediaPath" . }}
           name: katalog-data
           readOnly: true
 {{- with include "z.libraryVolumeMounts" (dict "root" $ "readOnly" true) }}

@@ -136,6 +136,9 @@ type GuardInput struct {
 	// MediaClaim is the platform media claim, which pods may mount besides
 	// the claims the chart renders itself.
 	MediaClaim string
+	// StorageClaims are the claims of the library's further volumes
+	// (zaentrum.media.storages), which pods may mount likewise.
+	StorageClaims []string
 	// Primary is the zaentrum.io/primary Service name; "" skips the check
 	// (CheckConventions already reports the missing annotation).
 	Primary string
@@ -185,10 +188,15 @@ func Violations(objs []*unstructured.Unstructured, in GuardInput) []string {
 		mountSecrets[s] = true
 		pullSecrets[s] = true
 	}
+	mountClaims := copySet(claims)
+	for _, c := range append([]string{in.MediaClaim}, in.StorageClaims...) {
+		if c != "" {
+			mountClaims[c] = true
+		}
+	}
 	refs := podRefs{
-		claims:       claims,
+		claims:       mountClaims,
 		accounts:     accounts,
-		mediaClaim:   in.MediaClaim,
 		mountSecrets: mountSecrets,
 		configMaps:   renderedConfigMaps,
 		pullSecrets:  pullSecrets,
@@ -309,9 +317,8 @@ func pvcViolations(o *unstructured.Unstructured, id string) []string {
 // podRefs holds the object names a pod may reference, resolved from the render
 // and the platform values.
 type podRefs struct {
-	claims       map[string]bool
+	claims       map[string]bool // claims a pod may mount (rendered + the library's)
 	accounts     map[string]bool
-	mediaClaim   string
 	mountSecrets map[string]bool // secrets a pod may mount/read (rendered + tlsSecret + pull)
 	configMaps   map[string]bool // configmaps a pod may reference (rendered only)
 	pullSecrets  map[string]bool // secrets valid as imagePullSecrets (rendered + pull)
@@ -399,7 +406,7 @@ func volumeViolations(id string, v corev1.Volume, refs podRefs) []string {
 	}
 	switch source := volumeSource(v); source {
 	case "persistentVolumeClaim":
-		if claim := v.PersistentVolumeClaim.ClaimName; claim != refs.mediaClaim && !refs.claims[claim] {
+		if claim := v.PersistentVolumeClaim.ClaimName; !refs.claims[claim] {
 			return add("persistentVolumeClaim %s not allowed (not rendered by the chart)", claim)
 		}
 	case "secret":

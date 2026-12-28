@@ -314,7 +314,15 @@ func (r *ZaentrumAddonReconciler) reconcileAddon(ctx context.Context, a *zaentru
 		notPlanned(a, zaentrumv1alpha1.AddonFailed, "PlatformValues", "platform values: "+err.Error())
 		return r.withoutApply(ctx, a, applied, addonRequeueRetry)
 	}
-	platform, err := templates.AddonPlatformValues(z)
+	volumes, err := addonVolumes(ctx, r.reader(), z)
+	if err != nil {
+		return r.errored(a, err)
+	}
+	storageClaims := make([]string, 0, len(volumes))
+	for _, v := range volumes {
+		storageClaims = append(storageClaims, v.ClaimName)
+	}
+	platform, err := templates.AddonPlatformValues(z, volumes...)
 	if err != nil {
 		notPlanned(a, zaentrumv1alpha1.AddonFailed, "PlatformValues", "platform values: "+err.Error())
 		return r.withoutApply(ctx, a, applied, addonRequeueRetry)
@@ -378,6 +386,7 @@ func (r *ZaentrumAddonReconciler) reconcileAddon(ctx context.Context, a *zaentru
 		plan.Violations = append(plan.Violations, addon.Violations(rendered.Objects, addon.GuardInput{
 			Namespace:       a.Namespace,
 			MediaClaim:      platformString(platform, "media", "claimName"),
+			StorageClaims:   storageClaims,
 			Primary:         chrt.Metadata.Annotations[addon.ChartAnnotationPrimary],
 			Reserved:        reserved,
 			EventsTLSSecret: platformString(platform, "events", "tlsSecret"),

@@ -1302,6 +1302,28 @@ as roots after the library's. A chino-stream from before it took several
 roots reads them as one folder, and plays no original: list a volume once the
 platform's version has one that does.
 
+Each of these workloads is told in `MEDIA_VOLUMES` where it has every volume,
+the media library's own by the name `media`:
+`media=/var/lib/katalog,archive=/var/lib/katalog-volumes/archive`. A service
+finds a file named by its volume and its path on it (`archive:/movies/…`) by
+this table, which is made from what the mounts are made from; without a further
+volume it is `media=/var/lib/katalog`.
+
+An addon's chart reads the further volumes' claims in
+`zaentrum.media.storages`, a list of `{name, claimName}`, beside the library's
+own in `zaentrum.media.claimName`, and its pods may mount them:
+
+```yaml
+{{- range .Values.zaentrum.media.storages }}
+- name: storage-{{ .name }}
+  persistentVolumeClaim: { claimName: {{ .claimName | quote }} }
+{{- end }}
+```
+
+It has the volumes that are mounted, not those left out, and the key is not
+there while there is none. A volume that comes or goes changes every addon's
+values, and so starts its pods again.
+
 The operator reads the claims on every pass and leaves out one the workloads
 could not mount, so that it keeps none of them from starting: a claim that is
 not there, is being deleted, is not bound yet or has lost its volume, is
