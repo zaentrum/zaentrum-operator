@@ -83,10 +83,13 @@ class Test:
                   "hevc10": ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-b:v", "900k",
                              "-x265-params", "log-level=error:keyint=48:min-keyint=48:open-gop=0"]}[title.codec]
         code, _, err = self.s.ffmpeg(
-            "-y", "-f", "lavfi", "-i", "color=c=0x%02x%02x%02x:s=%s:r=24:d=%d" % (*colour, size, length),
+            "-y", "-f", "lavfi", "-i", "color=c=0x%02x%02x%02x:s=640x360:r=24:d=%d" % (*colour, length),
             "-f", "lavfi", "-i", f"sine=f={300 + 20 * title.n}:d={length}", "-f", "lavfi", "-i", f"sine=f=900:d={length}",
             "-i", f"/films/{file.stem}.srt", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
-            "-vf", "noise=alls=12:allf=t", *encode, "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-c:s", "srt",
+            # a pattern that moves, round the colour's own brightness: a picture that stands still says nothing of its
+            # fields, and an original of which that isn't known is never retired
+            "-vf", "geq=lum='lum(X,Y)+24*sin((X+3*N)/7)*sin((Y+2*N)/5)':cb='cb(X,Y)':cr='cr(X,Y)',"
+                   f"scale={size.replace('x', ':')},noise=alls=4:allf=t", *encode, "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-c:s", "srt",
             "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=deu", "-metadata:s:s:0", "language=eng",
             f"/films/{file.name}")
         if code:
@@ -534,6 +537,7 @@ def titles(t):
         t.part("the extra plays", t.extra_plays, first, extra)
     t.nothing_else("packaged")
     better = [x for x in done if x.key in ("path-media", "name-fast")]
+    t.part("the captions of the files to be replaced are read", captions_read, t, better)
     for x in better:
         t.part(f"{x} gets a better file", t.replace, x, named=x.key.startswith("name"))
         t.part(f"{x} plays its new version", t.plays_packaged, x, better=True)
@@ -547,18 +551,29 @@ def titles(t):
     t.nothing_else("removed")
 
 
+def captions_read(t, titles):
+    """The analyzer asks for originals to read when it starts, then once an hour; and the catalog looks once an hour at a
+    replaced original it had to keep, as one whose captions aren't known. So they are read before the replace."""
+    t.s.again("analyzer")
+    t.s.ready("analyzer")
+    ids = {x.id for x in titles}
+
+    def read():
+        return ids <= {row[0] for row in t.s.sql("SELECT item_id FROM com_nalet_katalog_sourcecaptions WHERE state = 'read'")}
+    t.s.wait("the captions are read", read, 180, 3)
+    t.holds("the captions of the originals to be replaced are read", True)
+
+
 def old_ones(t, better):
     """media's old original goes, with no delay and no grace set; no original of a further storage goes."""
     def sources(x):
         return {s["id"]: [s["state"], s["hold"], s["error"]] for s in t.item(x)["library"]["sources"]}
     on = {x.storage: x for x in better}
-    t.s.again("analyzer")
-    t.s.ready("analyzer")
     if "media" in on:
         def gone():
             return any(s[0] == "deleted" for s in sources(on["media"]).values())
         try:
-            t.s.wait("the replaced original on media is retired", gone, 900, 10)
+            t.s.wait("the replaced original on media is retired", gone, 300, 5)
             t.holds(f"{on['media']}: its old original is retired", True)
         except Stopped as e:
             t.holds(f"{on['media']}: its old original is retired", False, f"{e}: {sources(on['media'])}")
