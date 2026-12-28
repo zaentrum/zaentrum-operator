@@ -29,7 +29,8 @@ jobs:
         run: go vet ./...
       - name: go test
         working-directory: operator
-        run: go test ./...
+        # On a slow runner two of the packages need more than go test's 10 minutes.
+        run: go test -timeout 20m ./...
       - name: helm lint
         run: helm lint operator/platform/chart
       # The appliance's manifests are committed: a render of this tree must

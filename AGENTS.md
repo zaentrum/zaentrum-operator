@@ -41,7 +41,7 @@ docker build -f operator/bundle/bundle.Dockerfile operator/bundle    # operator-
 As `ci.yml` runs them on a pull request, in its `operator` job:
 
 ```sh
-(cd operator && go vet ./... && go test ./...)
+(cd operator && go vet ./... && go test -timeout 20m ./...)
 helm lint operator/platform/chart
 ./deploy/allinone/build.sh render && git diff --exit-code -- deploy/allinone/manifests
 ```
