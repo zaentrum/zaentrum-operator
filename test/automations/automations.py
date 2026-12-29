@@ -12,6 +12,7 @@ import pathlib
 import time
 
 import killed
+import restored
 from stand import BUILT_FROM, HERE, MEDIA, SERVICES, Stand, Stopped, say
 from containers import Checks, arguments, images_of, report, versions_named  # ../common, on the path by stand
 
@@ -307,11 +308,19 @@ def killed_after(t):
     killed.run(t, made(t)[0], failed, kept=True)
 
 
+def databases_put_back(t):
+    """The platform's own backup, two runs, its own restore."""
+    failed = begin(t, titles=1)
+    name, code = made(t)
+    restored.run(t, name, code, failed)
+
+
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
     "killed-before": (killed_before, ()),
     "killed-after": (killed_after, ()),
+    "restored": (databases_put_back, ()),
 }
 
 
