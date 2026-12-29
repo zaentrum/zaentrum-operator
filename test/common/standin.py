@@ -149,10 +149,16 @@ class FilmDatabase(Quiet):
 written = threading.Lock()
 
 
-def door(caller, target):
+def door(caller, target, gate=None, rewrite=None):
+    """gate(phase, caller, request, body) may hold a request: "before" it is passed on, and "after" the answer came,
+    before it is given back. Where it answers False the request is dropped there, and the caller gets nothing.
+    rewrite(request, headers, answer) may give the caller another answer than the one written down."""
     class Door(Quiet):
         def through(self):
             sent = self.body()
+            if gate and not gate("before", caller, self, sent):
+                self.close_connection = True
+                return
             headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")}
             host, port = target.split(":")
             conn = http.client.HTTPConnection(host, int(port), timeout=900)
@@ -165,6 +171,11 @@ def door(caller, target):
             finally:
                 conn.close()
             note(caller, target, self, sent, status, heads, raw)
+            if gate and not gate("after", caller, self, sent):
+                self.close_connection = True
+                return
+            if rewrite:
+                heads, raw = rewrite(self, heads, raw)
             self.send_response(status)
             for k, v in heads:
                 if k.lower() not in ("transfer-encoding", "connection", "content-length", "date", "server"):

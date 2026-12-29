@@ -22,6 +22,7 @@ class Test(Checks):
     def __init__(self, stack):
         super().__init__(stack)
         self.titles = {}  # id: name
+        self.restores = 0  # how often a scenario puts the databases back
 
     # ---- the catalog
 
@@ -80,7 +81,7 @@ class Test(Checks):
         except Stopped as e:
             raise Stopped(f"{e}: {self.shown(last[1])}")
 
-    def failed_again(self, before, timeout=420):
+    def failed_again(self, before, timeout=420, settle=15):
         """Waits until every step of before is failed again, one run later."""
         last = [{}]
 
@@ -93,7 +94,7 @@ class Test(Checks):
         except Stopped as e:
             self.holds("every failed step was run again by the catalog", False, f"{e}: {self.shown(last[0])}")
             return
-        time.sleep(15)  # a second run of a step would have begun by now
+        time.sleep(settle)  # a second run of a step would have begun by now
         steps = self.steps()
         ran = {f"{self.titles[k[0]]} {k[1]}": steps[k]["attempts"] - v["attempts"] for k, v in before.items()}
         self.holds(f"the catalog ran each of the {len(before)} failed steps again, once", set(ran.values()) == {1}, ran)
@@ -204,43 +205,52 @@ class Test(Checks):
     # ---- what holds at the end
 
     def ends(self):
-        for name in (*SERVICES, "door", "standin", "kafka", "postgres"):
+        for name in (*SERVICES, "portal-api-2", "door", "standin", "kafka", "postgres"):
             self.s.keep_logs(name)
         self.s.bus()
         self.s.rows()
         self.s.rows("portal", "portal.sql")
-        log = (self.s.out / "log-portal-api.txt").read_text()
+        log = "".join((self.s.out / f"log-{name}.txt").read_text() for name in self.s.PORTALS)
         faults = [line for line in log.splitlines() if "panic" in line or "stopped on a fault" in line or "for a fault" in line]
         self.holds("portal-api's log names no fault of its own", not faults, "\n".join(faults[:10]))
+        # what migration 029 writes down stays true over every restart, so that only a restore is told as one
+        restores = [line for line in log.splitlines() if "the database was restored" in line]
+        self.holds(f"portal-api took the database for restored {self.restores} time(s)", len(restores) == self.restores,
+                   "\n".join(restores[:10]))
 
 
 # ---- the scenarios
 
 
-def begin(t):
-    """The services up, the three broken titles standing failed, and the flow's commands on the palette."""
+def begin(t, titles=3):
+    """The services up, the broken titles standing failed, and the flow's commands on the palette."""
     t.s.start()
     t.s.up("katalog-manager")
     t.s.ready("katalog-manager")
     t.s.up("analyzer", "door", "portal-api")
     t.s.ready("analyzer")
     t.s.ready("portal-api")
-    t.hand_over_broken()
+    t.hand_over_broken(titles)
     failed = t.stand_failed()
     say(f"  failed: {t.shown(failed)}")
-    t.holds("the three titles whose files are broken stand failed", {i for i, _ in failed} == set(t.titles), t.shown(failed))
+    t.holds("every title whose file is broken stands failed", {i for i, _ in failed} == set(t.titles), t.shown(failed))
     t.palette("catalog failed", "catalog retry all")
     return failed
+
+
+def made(t):
+    """vectors/nightly.yaml as an automation of its own: made, saved as code and published. Its name and its code."""
+    code = (HERE / "nightly.yaml").read_text()
+    name = t.portal("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"}, want=201)["name"]
+    say(f"  {name}")
+    t.save_and_publish(name, code, "by hand")
+    return name, code
 
 
 def nightly(t):
     """vectors/nightly.yaml made, saved as code and published, started by hand, then by its schedule."""
     failed = begin(t)
-    code = (HERE / "nightly.yaml").read_text()
-    made = t.portal("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"}, want=201)
-    name = made["name"]
-    say(f"  {name}")
-    t.save_and_publish(name, code, "by hand")
+    name, code = made(t)
 
     run = t.portal("POST", f"/automations/{name}/start", want=201)["id"]
     t.a_night(run, failed, "by hand", (0, 0))
