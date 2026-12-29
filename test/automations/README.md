@@ -68,8 +68,10 @@ through the door (`door/exchanges.jsonl`), what the analyzer asked
 (`exchanges.jsonl`), the bus and the rows of both databases.
 
 A run of `page` also keeps, under `page/`, four pictures of the pages (1,440 by
-900 at twice the pixels), the code of the flow that was drawn, what the browser
-said (`browser.txt`), and where it failed a trace and a screenshot (`failed/`).
+900 at twice the pixels), the code of the flow that was drawn, the values from
+before that two fields offered (`offered.json`, `offered-*.png`), what the
+browser said (`browser.txt`), and where it failed a trace and a screenshot
+(`failed/`).
 
 By hand on a Linux machine with Docker, Python 3.12 and OpenSSL, and for `page`
 Node 22 (it installs Chromium, by `npx playwright install --with-deps`):

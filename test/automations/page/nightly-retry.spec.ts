@@ -94,6 +94,7 @@ test('an automation is made, published, run and watched by its pages', async ({ 
     const list = form.getByRole('group', { name: 'steps', exact: true });
     await expect(list, `the values from before offered for ${field}`).toBeVisible();
     offered[field] = await list.getByRole('button').allInnerTexts();
+    await page.screenshot({ path: join(OUT, `offered-${field.replaceAll(' ', '-')}.png`), animations: 'disabled' });
     await form.getByRole('button', { name: `${field}: value`, exact: true }).click();
     await expect(list).toHaveCount(0);
   };
