@@ -131,6 +131,10 @@ def run(t, name, code, failed):
     t.a_night(last, failed, "after the resume", (before[1], before[0]))
     t.failed_again(failed, settle=5)
 
+    # by now it is past the 3 minutes a run may be written by nobody before it is told
+    t.holds("a restore, its stopped run and its pauses raise no alert that an automation stopped",
+            not t.alerts_stopped(), t.alerts_stopped())
+
     keys = [t.key_of(e) for e in t.calls(RETRY)]
     wanted = sorted(t.key_for(r) for r in (first, under_way, later, last))
     t.holds("nothing was called twice: one request of retry all per run, of the four", sorted(keys) == wanted,

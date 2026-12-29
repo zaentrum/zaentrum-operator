@@ -168,6 +168,10 @@ class Test(Checks):
         """The steps a run went over, the first first: its page lists the last first."""
         return [s["step"] for s in reversed(doc["steps"])]
 
+    def alerts_stopped(self):
+        """The alerts that an automation stopped, raised and ended."""
+        return [a for a in self.portal("GET", "/alerts")["alerts"] if a["kind"] == "automation-stopped"]
+
     # ---- one run of nightly retry
 
     def a_night(self, run, failed, what, calls_before):
@@ -265,6 +269,18 @@ def nightly(t):
     t.part("each admin sees the notice for themselves", seen_alone, t)
 
     t.part("the same by its schedule", by_schedule, t, name, code, run)
+    t.part("notices read at once, the platform's settings, and no alert", after_the_nights, t)
+
+
+def after_the_nights(t):
+    t.portal("POST", "/automation-notices/read-all", token="admin-two")
+    seen = t.portal("GET", "/automation-notices", token="admin-two")
+    t.holds("all read at once: that admin has none unseen", seen["unseen"] == 0 and all(n["seen"] for n in seen["notices"]),
+            seen)
+    status, _, got = t.s.http("PATCH", "portal-api", "/api/portal/automations/settings", {})
+    t.holds("the platform's settings are the operator's to keep: without one they are refused, and the answer says so",
+            (status, isinstance(got, dict) and got.get("error")) == (409, "not-run-by-operator"), (status, got))
+    t.holds("runs that end done raise no alert that the automation stopped", not t.alerts_stopped(), t.alerts_stopped())
 
 
 def seen_alone(t):
@@ -328,7 +344,8 @@ def held_up(t):
 
 def older_catalog(t):
     """The last release's katalog-manager with the portal under test."""
-    older.catalog(t, (HERE / "nightly.yaml").read_text())
+    failed = begin(t, titles=1)
+    older.catalog(t, made(t)[0], failed)
 
 
 def older_portal(t):

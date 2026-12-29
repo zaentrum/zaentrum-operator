@@ -189,8 +189,28 @@ def declared_otherwise(t, name, code):
         t.holds("declared otherwise: nothing is started by hand until it is approved",
                 status == 409 and isinstance(body, dict) and body.get("error") == "not-approved", (status, body))
         t.holds("declared otherwise: retry all was not called by that either", not retried(t, since), retried(t, since))
+        raised = alert(t, name, "active")
+        t.holds("the run that failed raises the alert that the automation stopped",
+                raised is not None and "command changed" in json.dumps(raised), raised or t.alerts_stopped())
     finally:
         t.s.http("POST", "door", "/declare", {}, token=None)
+    time.sleep(40)  # the catalog declares it as before again, and portal-api has asked for it again
+    failed, since = fresh(t), len(t.calls(RETRY))
+    run = t.portal("POST", f"/automations/{name}/start", want=201)["id"]
+    done_once(t, "declared as approved again", run, failed, since)
+    t.holds("the alert ends once a run has ended done", alert(t, name, "ended") is not None, t.alerts_stopped())
+
+
+def alert(t, name, state):
+    """The alert that the automation stopped, once it is in that state; None where it is not within the time of two
+    checks of the alerts."""
+    def look():
+        return next((a for a in t.alerts_stopped() if a["about"] == name and a["state"] == state), None)
+
+    try:
+        return t.s.wait(f"the alert of {name} is {state}", look, 150, 5)
+    except Stopped:
+        return None
 
 
 def run(t, name, code, failed):

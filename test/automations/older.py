@@ -1,7 +1,7 @@
 """One of the two at the last release and the other under test (README.md): what each says it can't do, and that
 nothing hangs.
 
-older-catalog: the last release's katalog-manager, which declares no command for automations.
+older-catalog: the last release's katalog-manager, which lacks commands the catalog under test has.
 older-portal: the last release's portal-api, which keeps and approves automations and has nothing that runs them.
 """
 
@@ -12,7 +12,29 @@ import time
 from stand import Stopped, say
 
 SOON = 30  # within so many seconds every request is answered
-NEEDS = ("catalog failed", "catalog retry all")
+# a command of the catalog's that the last release has not, and a flow that calls it
+LACKS = "catalog storages move"
+MOVE = f"""flow: 1
+title: move a title
+
+starts:
+  - id: by-hand
+    kind: hand
+    next: move
+
+steps:
+  - id: move
+    kind: action
+    command: {LACKS}
+    with:
+      id: "00000000-0000-0000-0000-000000000000"
+      storage: media
+    next: done
+
+  - id: done
+    kind: end
+    outcome: done
+"""
 
 
 class Asked:
@@ -62,40 +84,44 @@ def queried(t):
     return [e for e in t.s.exchanges() if e["method"] == "POST"]
 
 
-def catalog(t, code):
-    up(t)
+def catalog(t, name, failed):
+    """With the services up and the nightly retry published (name): what the older catalog can do, and what it can't."""
     ask = Asked(t)
-    names, palette = offered(t, ask)
-    t.holds("the palette offers neither catalog failed nor catalog retry all", not set(NEEDS) & names, sorted(names))
+    names, _ = offered(t, ask)
+    t.holds(f"the palette does not offer {LACKS}, which the last release's catalog has not", LACKS not in names,
+            sorted(names))
 
-    status, made = ask("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"})
+    # what it has, it does: a run of the flow
+    run = t.portal("POST", f"/automations/{name}/start", want=201)["id"]
+    t.a_night(run, failed, "by hand", (0, 0))
+    t.failed_again(failed)
+
+    sent = len(queried(t))
+    status, made = ask("POST", "/automations", {"title": "move a title", "key": "move-title"})
     if status != 201:
         raise Stopped(f"no automation was made: {status} {made}")
-    name = made["name"]
-    status, doc = ask("GET", f"/automations/{name}")
-    status, draft = ask("PUT", f"/automations/{name}/draft", {"revision": doc["revision"], "code": code})
-    said = json.dumps([draft.get("fault"), draft.get("problems")]) if status == 200 else ""
-    t.holds("the draft is kept, and says of both calls that they can't be made",
-            status == 200 and all(step in said for step in ("failed-steps", "again")), (status, draft))
-    status, asked = ask("GET", f"/automations/{name}/changes")
-    body = {"revision": asked.get("revision", draft.get("revision")), "note": "by hand",
-            "hash": asked.get("hash", ""), "declared": asked.get("declared", "")} if status == 200 else \
-        {"revision": draft.get("revision"), "note": "by hand", "hash": "", "declared": ""}
-    status, published = ask("POST", f"/automations/{name}/publish", body)
+    other = made["name"]
+    status, draft = ask("PUT", f"/automations/{other}/draft", {"revision": made["revision"], "code": MOVE})
+    problems = draft.get("problems") if status == 200 else None
+    t.holds("a flow that calls a command it has not: the draft is kept, and says so at that step",
+            status == 200 and any(p.get("path", "").startswith("steps/move") for p in problems or []), (status, draft))
+    status, asked = ask("GET", f"/automations/{other}/changes")
+    asked = asked if status == 200 else {}
+    status, published = ask("POST", f"/automations/{other}/publish", {
+        "revision": asked.get("revision", draft.get("revision")), "note": "by hand", "hash": asked.get("hash", ""),
+        "declared": asked.get("declared", "")})
     t.holds("publishing it is refused, and the answer says why", 400 <= status < 500 and bool(published.get("error")),
             (status, published))
-    status, page = ask("GET", f"/automations/{name}")
-    t.holds("the automation is not on", status == 200 and page.get("state") != "on", page.get("state"))
-    status, started = ask("POST", f"/automations/{name}/start")
+    status, started = ask("POST", f"/automations/{other}/start")
     t.holds("nothing is started by hand, and the answer says why", status == 409 and bool(started.get("error")),
             (status, started))
-    status, runs = ask("GET", f"/automations/{name}/runs")
+    status, runs = ask("GET", f"/automations/{other}/runs")
     t.holds("there is no run", status == 200 and runs.get("total") == 0, (status, runs))
-    t.holds("the catalog was sent nothing", not queried(t), [e["body"][:200] for e in queried(t)])
+    t.holds("the catalog was sent nothing for it", len(queried(t)) == sent, [e["body"][:200] for e in queried(t)[sent:]])
     ask.held()
-    t.notes.append(f"With the last release's katalog-manager: the palette offers {len(names)} commands and says "
-                   f"`{json.dumps([palette.get('leftOut'), [s.get('service') for s in palette['services']]], default=str)[:300]}`; "
-                   f"publishing answers `{json.dumps(published)[:300]}`; the draft says `{said[:600]}`.")
+    t.notes.append(f"With the last release's katalog-manager: the nightly retry runs to its end. It has no `{LACKS}`: "
+                   f"the draft of a flow calling it says `{json.dumps(problems)[:300]}`, publishing answers "
+                   f"`{json.dumps(published)[:200]}`.")
 
 
 def portal(t, code):
