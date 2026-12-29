@@ -92,8 +92,15 @@ def run(t, name, code, failed):
 
     t.holds("the restored database and its tables have other numbers than those written down", all(
         a != b for a, b in zip(made, oids(t))), {"before": made, "after": oids(t)})
-    log = t.s.compose("logs", "--no-color", "--no-log-prefix", "portal-api", check=False).stdout
-    told = [line for line in log.splitlines() if "the database was restored" in line]
+    def restore_told():
+        log = t.s.compose("logs", "--no-color", "--no-log-prefix", "portal-api", check=False).stdout
+        return [line for line in log.splitlines() if "the database was restored" in line]
+
+    try:
+        t.s.wait("portal-api says that it was restored", restore_told, 30, 2)
+    except Stopped as e:
+        say(f"  {e}")
+    told = restore_told()
     t.holds("portal-api says once that it was restored: 1 run stopped, 2 automations paused",
             len(told) == 1 and "1 runs stopped, 2 automations paused" in told[0], told)
     paused = rows(t)
