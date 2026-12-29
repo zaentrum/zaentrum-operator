@@ -13,6 +13,7 @@ through the door between portal-api and it.
 | `nightly` | three titles whose files are broken stand failed. The flow of `nightly.yaml` is made, saved as code, published and started by hand: it finds them, tries them again with one call, and tells the admins. Then the same by its schedule, two minutes ahead. Each run's notice is there once for two admins, and each sees it for themselves |
 | `killed-before` | two portal-apis beside each other on one database; portal-api is ended by force (`SIGKILL`) at every write of a run's log before it is kept, and with a request under way that the catalog never gets. The other portal-api carries each run to its end, and retry all is done once |
 | `killed-after` | the same with every write kept, the writer ended before it learns of it, and with requests the catalog has: its answer never reaches portal-api, or it gets the request only after the sender is gone |
+| `held` | a run held in its middle, after the catalog said what failed: paused and resumed; its approval withdrawn; automations switched off and on; retry all declared otherwise than approved, as an update of the catalog might. And the pass of retry all, taken from its request and sent again: the same request, another request, another route, portal-api's own routes, and once the pass has run out |
 | `restored` | the platform's databases dumped with the platform's own backup while a run is under way, two runs later put back with its own restore: every automation is paused, the run under way is stopped, nothing is called; **resume restored** lets them go on, and nothing is called twice. The two are the scripts of the chart's Jobs (`files/postgres-backup.sh`, `files/postgres-restore.sh`), run as the Jobs run them, with their settings: a Job itself needs a cluster |
 
 A **moment** is a write of the run's log or a call under way. A write is held in
@@ -51,7 +52,8 @@ python3 test/automations/automations.py nightly --work <folder>
 - `../common/standin.py`: the sign-in, the film database, which knows no title,
   and the doors, which write down what goes through.
 - In `killed`, a trigger in the portal's database, which makes a write wait.
-- The door between portal-api and the catalog can hold a request or its answer.
+- The door between portal-api and the catalog can hold a request or its answer,
+  and give the catalog's descriptor with one command declared otherwise.
 - The broken files: films made with ffmpeg, every byte of them turned over.
 - The catalog retries no failed step by itself here
   (`KATALOG_RETRY_MAX_ATTEMPTS=1`), so that whatever is tried again was tried

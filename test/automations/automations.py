@@ -11,6 +11,7 @@ import json
 import pathlib
 import time
 
+import held
 import killed
 import restored
 from stand import BUILT_FROM, HERE, MEDIA, SERVICES, Stand, Stopped, say
@@ -315,11 +316,19 @@ def databases_put_back(t):
     restored.run(t, name, code, failed)
 
 
+def held_up(t):
+    """A run paused, withdrawn, switched off and on in its middle, a command changed, a pass sent again."""
+    failed = begin(t, titles=1)
+    name, code = made(t)
+    held.run(t, name, code, failed)
+
+
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
     "killed-before": (killed_before, ()),
     "killed-after": (killed_after, ()),
+    "held": (held_up, ()),
     "restored": (databases_put_back, ()),
 }
 
