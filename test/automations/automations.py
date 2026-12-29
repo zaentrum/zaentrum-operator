@@ -228,7 +228,7 @@ def nightly(t):
     """vectors/nightly.yaml made, saved as code and published, started by hand, then by its schedule."""
     failed = begin(t)
     code = (HERE / "nightly.yaml").read_text()
-    made = t.portal("POST", "/automations", {"title": "nightly retry"}, want=201)
+    made = t.portal("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"}, want=201)
     name = made["name"]
     say(f"  {name}")
     t.save_and_publish(name, code, "by hand")
