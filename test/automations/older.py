@@ -1,8 +1,9 @@
-"""One of the two at the last release and the other under test (README.md): what each says it can't do, and that
-nothing hangs.
+"""One of the two at the last release and the other under test (README.md): what the release does and what it can't,
+and that nothing hangs. The release is versions.json's "released".
 
-older-catalog: the last release's katalog-manager, which lacks commands the catalog under test has.
-older-portal: the last release's portal-api, which keeps and approves automations and has nothing that runs them.
+older-catalog: the last release's katalog-manager, which lacks a command the catalog under test has.
+older-portal: the last release's portal-api. Whether it runs automations it says itself, and the scenario expects the
+one or the other of it: with nothing that runs them, nothing runs and nothing is lost; else the flow runs.
 """
 
 import datetime
@@ -12,7 +13,9 @@ import time
 from stand import Stopped, say
 
 SOON = 30  # within so many seconds every request is answered
-# a command of the catalog's that the last release has not, and a flow that calls it
+OWN = ("catalog failed", "catalog retry all")  # the commands of nightly retry, which the last release's catalog has too
+# a command of the catalog's that the last release has not, and a flow that calls it; nightly holds the catalog under
+# test to offer it
 LACKS = "catalog storages move"
 MOVE = f"""flow: 1
 title: move a title
@@ -35,6 +38,9 @@ steps:
     kind: end
     outcome: done
 """
+NOT_OFFERED = [("move", "steps/move/command", "not-offered")]  # what is wrong with that flow: this, and nothing else
+# what an automation's page says of it that stays as it is while nothing runs it
+KEPT = ("version", "state", "draft", "approvedBy", "approvedOn", "hash", "definition", "lastRun")
 
 
 class Asked:
@@ -56,16 +62,14 @@ class Asked:
                      f"{self.slowest[1]}: {self.slowest[0]:.0f} s")
 
 
-def up(t):
-    t.s.start()
-    t.s.up("katalog-manager")
-    t.s.ready("katalog-manager")
-    t.s.up("door")
-    t.s.ready("door")  # portal-api asks for the catalog's descriptor as it starts
-    t.s.up("portal-api")
-    t.s.ready("portal-api")
-    t.s.wait("portal-api has the catalog's descriptor", lambda: any(
-        e["path"].startswith("/.well-known/") and e["status"] == 200 for e in t.s.exchanges()), 90, 3)
+def said(got):
+    """An answer as an object: empty where it is something else."""
+    return got if isinstance(got, dict) else {}
+
+
+def found(problems):
+    """What is wrong with a flow: (step, path, code) of each problem."""
+    return [(p.get("step"), p.get("path"), p.get("code")) for p in problems or []]
 
 
 def offered(t, ask):
@@ -75,7 +79,7 @@ def offered(t, ask):
         return got if status == 200 else None
 
     palette = t.s.wait("the palette answers", look, 90, 5)
-    names = {c["name"] for s in palette["services"] for c in s["commands"] if not c.get("closed")}
+    names = {c["name"] for s in palette["services"] for c in s["commands"]}
     return names, palette
 
 
@@ -88,6 +92,7 @@ def catalog(t, name, failed):
     """With the services up and the nightly retry published (name): what the older catalog can do, and what it can't."""
     ask = Asked(t)
     names, _ = offered(t, ask)
+    t.holds(f"the palette offers the last release's own commands: {' and '.join(OWN)}", set(OWN) <= names, sorted(names))
     t.holds(f"the palette does not offer {LACKS}, which the last release's catalog has not", LACKS not in names,
             sorted(names))
 
@@ -102,21 +107,24 @@ def catalog(t, name, failed):
         raise Stopped(f"no automation was made: {status} {made}")
     other = made["name"]
     status, draft = ask("PUT", f"/automations/{other}/draft", {"revision": made["revision"], "code": MOVE})
-    problems = draft.get("problems") if status == 200 else None
-    t.holds("a flow that calls a command it has not: the draft is kept, and says so at that step",
-            status == 200 and any(p.get("path", "").startswith("steps/move") for p in problems or []), (status, draft))
+    problems = found(said(draft).get("problems"))
+    t.holds("a flow that calls a command it has not: the draft is kept, and says that of that step and nothing else",
+            (status, problems) == (200, NOT_OFFERED), (status, draft))
     status, asked = ask("GET", f"/automations/{other}/changes")
-    asked = asked if status == 200 else {}
+    t.holds("what publishing it would approve is answered", status == 200, (status, asked))
+    asked = said(asked) if status == 200 else {}
     status, published = ask("POST", f"/automations/{other}/publish", {
-        "revision": asked.get("revision", draft.get("revision")), "note": "by hand", "hash": asked.get("hash", ""),
+        "revision": asked.get("revision"), "note": "by hand", "hash": asked.get("hash", ""),
         "declared": asked.get("declared", "")})
-    t.holds("publishing it is refused, and the answer says why", 400 <= status < 500 and bool(published.get("error")),
+    why = said(published)
+    t.holds("publishing it is refused for that command, and for nothing else",
+            (status, why.get("error"), found(said(why.get("values")).get("problems"))) == (422, "problems", NOT_OFFERED),
             (status, published))
     status, started = ask("POST", f"/automations/{other}/start")
-    t.holds("nothing is started by hand, and the answer says why", status == 409 and bool(started.get("error")),
+    t.holds("nothing is started by hand: it was never approved", (status, said(started).get("error")) == (409, "not-approved"),
             (status, started))
     status, runs = ask("GET", f"/automations/{other}/runs")
-    t.holds("there is no run", status == 200 and runs.get("total") == 0, (status, runs))
+    t.holds("there is no run", status == 200 and said(runs).get("total") == 0, (status, runs))
     t.holds("the catalog was sent nothing for it", len(queried(t)) == sent, [e["body"][:200] for e in queried(t)[sent:]])
     ask.held()
     t.notes.append(f"With the last release's katalog-manager: the nightly retry runs to its end. It has no `{LACKS}`: "
@@ -124,43 +132,79 @@ def catalog(t, name, failed):
                    f"`{json.dumps(published)[:200]}`.")
 
 
-def portal(t, code):
-    up(t)
+def portal(t, code, failed):
+    """With the services up and the broken title standing failed (failed): the last release's portal-api with the flow."""
+    t.s.wait("portal-api has the catalog's descriptor", lambda: any(
+        e["path"].startswith("/.well-known/") and e["status"] == 200 for e in t.s.exchanges()), 90, 3)
     ask = Asked(t)
     status, made = ask("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"})
     if status != 201:
         raise Stopped(f"no automation was made: {status} {made}")
     name = made["name"]
 
+    # whether it runs automations it says itself: a portal-api that does has the runs of each, one without has no route
+    status, runs = ask("GET", f"/automations/{name}/runs")
+    if status not in (200, 404):
+        raise Stopped(f"whether the last release runs automations cannot be told: {status} {runs}")
+    say(f"  the last release {'runs automations' if status == 200 else 'has nothing that runs automations'}")
+    if status == 200:
+        it_runs(t, name, code, failed)
+    else:
+        nothing_runs(t, ask, name, code, failed)
+    ask.held()
+
+
+def it_runs(t, name, code, failed):
+    """The last release runs automations: the flow runs against the catalog under test."""
+    t.palette(*OWN)
+    t.save_and_publish(name, t.far_off(code), "by hand")
+    run = t.portal("POST", f"/automations/{name}/start", want=201)["id"]
+    t.a_night(run, failed, "by hand", (0, 0))
+    t.failed_again(failed)
+    t.notes.append("With the last release's portal-api, which runs automations: the flow runs against the catalog under "
+                   "test.")
+
+
+def nothing_runs(t, ask, name, code, failed):
+    """The last release keeps and approves automations and runs none: its time passes, nothing runs, nothing is lost."""
     # due in two minutes, so that there is something that would start by itself
     now = datetime.datetime.now(datetime.timezone.utc)
     due = (now + datetime.timedelta(minutes=2 if now.second < 30 else 3)).replace(second=0, microsecond=0)
     status, doc = ask("GET", f"/automations/{name}")
-    status, draft = ask("PUT", f"/automations/{name}/draft", {
-        "revision": doc["revision"], "code": code.replace("cron: 0 3 * * *", f"cron: {due.minute} {due.hour} * * *")})
-    t.holds("the draft of the flow is kept", status == 200, (status, draft))
+    status, draft = ask("PUT", f"/automations/{name}/draft", {"revision": doc["revision"], "code": t.at_time(code, due)})
+    t.holds("the draft of the flow is kept, without a fault or a problem",
+            status == 200 and said(draft).get("fault") is None and not said(draft).get("problems"), (status, draft))
     status, asked = ask("GET", f"/automations/{name}/changes")
-    published = None
-    if status == 200:
-        status, published = ask("POST", f"/automations/{name}/publish", {
-            "revision": asked["revision"], "note": "by the schedule", "hash": asked["hash"], "declared": asked["declared"]})
-    t.holds("publishing is answered: done, or refused with the reason", status == 200 or (
-        400 <= status < 500 and isinstance(published, dict) and published.get("error")), (status, published))
+    t.holds("what publishing would approve is answered", status == 200, (status, asked))
+    asked = said(asked) if status == 200 else {}
+    status, published = ask("POST", f"/automations/{name}/publish", {
+        "revision": asked.get("revision"), "note": "by the schedule", "hash": asked.get("hash", ""),
+        "declared": asked.get("declared", "")})
+    t.holds("the flow is published and approved: the automation is on",
+            (status, said(published).get("state")) == (200, "on"), (status, published))
     status, page = ask("GET", f"/automations/{name}")
-    state = page.get("state") if status == 200 else status
-    say(f"  published: the automation's state is {state}")
+    page = said(page)
+    t.holds("its page says so, of the first version", (status, page.get("state"), page.get("version")) == (200, "on", 1),
+            (status, page))
 
     status, started = ask("POST", f"/automations/{name}/start")
     t.holds("there is no start by hand: the route is not there", status in (404, 405), (status, started))
-    status, runs = ask("GET", f"/automations/{name}/runs")
-    t.holds("there are no runs: the route is not there", status in (404, 405), (status, runs))
     time.sleep(max(0, (due - datetime.datetime.now(datetime.timezone.utc)).total_seconds()) + 75)
     t.holds("its time passes, and the catalog is sent nothing", not queried(t), [e["body"][:200] for e in queried(t)])
-    status, page = ask("GET", f"/automations/{name}")
+    now_failed = t.failed_of(t.steps())
+    t.holds("the failed steps stand as they did: none was tried again",
+            {k: s["attempts"] for k, s in now_failed.items()} == {k: s["attempts"] for k, s in failed.items()},
+            t.shown(now_failed))
+    status, after = ask("GET", f"/automations/{name}")
+    after = said(after)
+    t.holds("nothing is lost: the automation is as it was published",
+            status == 200 and [after.get(k) for k in KEPT] == [page.get(k) for k in KEPT],
+            {k: (page.get(k), after.get(k)) for k in KEPT if page.get(k) != after.get(k)} or status)
     status_list, listed = ask("GET", "/automations")
-    ask.held()
+    listed = said(listed)
+    t.holds("it is in the list, on", status_list == 200 and [
+        a["state"] for a in listed.get("automations", []) if a["name"] == name] == ["on"], (status_list, listed))
     t.notes.append(
-        f"With the last release's portal-api: after publishing, the automation's page says state `{state}`, and after "
-        f"its time `{page.get('state') if status == 200 else status}`; the list says automations enabled "
-        f"`{listed.get('enabled') if status_list == 200 else status_list}`. A start by hand answers "
-        f"{started!r:.120}.")
+        f"With the last release's portal-api, which runs nothing: after publishing, the automation's page says state "
+        f"`{page.get('state')}`, and after its time `{after.get('state')}`; the list says automations enabled "
+        f"`{listed.get('enabled')}`. A start by hand answers {started!r:.120}.")

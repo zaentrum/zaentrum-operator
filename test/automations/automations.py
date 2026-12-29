@@ -20,6 +20,7 @@ from containers import Checks, arguments, images_of, report, versions_named  # .
 
 ADMINS = ("admin", "admin-two")
 RUN_ENDS = ("done", "failed", "stopped")
+SCHEDULE = "cron: 0 3 * * *"  # the schedule of nightly.yaml
 
 
 class Test(Checks):
@@ -102,6 +103,20 @@ class Test(Checks):
         steps = self.steps()
         ran = {f"{self.titles[k[0]]} {k[1]}": steps[k]["attempts"] - v["attempts"] for k, v in before.items()}
         self.holds(f"the catalog ran each of the {len(before)} failed steps again, once", set(ran.values()) == {1}, ran)
+
+    # ---- the flow's schedule
+
+    def at_time(self, code, due, weekly=False):
+        """The flow's code with its schedule at the time of due, which is UTC, the platform's zone without a setting."""
+        if SCHEDULE not in code:
+            raise Stopped(f"the flow has no `{SCHEDULE}` to put another time for")
+        day = due.isoweekday() % 7 if weekly else "*"
+        return code.replace(SCHEDULE, f"cron: {due.minute} {due.hour} * * {day}")
+
+    def far_off(self, code, hours=12, weekly=False):
+        """The flow's code with its schedule so far from now that no run of the test lives to see it: a schedule of a
+        fixed time would start a run of its own in a test that is alive at that time."""
+        return self.at_time(code, datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours), weekly)
 
     # ---- portal-api
 
@@ -230,8 +245,8 @@ class Test(Checks):
 # ---- the scenarios
 
 
-def begin(t, titles=3):
-    """The services up, the broken titles standing failed, and the flow's commands on the palette."""
+def set_up(t, titles):
+    """The services up and the broken titles standing failed."""
     t.s.start()
     t.s.up("katalog-manager")
     t.s.ready("katalog-manager")
@@ -244,22 +259,31 @@ def begin(t, titles=3):
     failed = t.stand_failed()
     say(f"  failed: {t.shown(failed)}")
     t.holds("every title whose file is broken stands failed", {i for i, _ in failed} == set(t.titles), t.shown(failed))
-    t.palette("catalog failed", "catalog retry all")
+    return failed
+
+
+def begin(t, titles=3):
+    """The services up, the broken titles standing failed, and the flow's commands on the palette."""
+    failed = set_up(t, titles)
+    t.palette(*older.OWN)
     return failed
 
 
 def made(t):
-    """vectors/nightly.yaml as an automation of its own: made, saved as code and published. Its name and its code."""
+    """vectors/nightly.yaml as an automation of its own: made, saved as code and published, its schedule far off.
+    Its name and its code as the vector has it."""
     code = (HERE / "nightly.yaml").read_text()
     name = t.portal("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"}, want=201)["name"]
     say(f"  {name}")
-    t.save_and_publish(name, code, "by hand")
+    t.save_and_publish(name, t.far_off(code), "by hand")
     return name, code
 
 
 def nightly(t):
     """vectors/nightly.yaml made, saved as code and published, started by hand, then by its schedule."""
     failed = begin(t)
+    # older-catalog holds the last release's catalog to lack this command: the catalog under test has to have it
+    t.part(f"the catalog under test offers {older.LACKS}", t.palette, older.LACKS)
     name, code = made(t)
 
     run = t.portal("POST", f"/automations/{name}/start", want=201)["id"]
@@ -297,9 +321,8 @@ def by_schedule(t, name, code, first):
     # two minutes ahead, in the platform's zone, which is UTC without a setting
     now = datetime.datetime.now(datetime.timezone.utc)
     due = (now + datetime.timedelta(minutes=2 if now.second < 30 else 3)).replace(second=0, microsecond=0)
-    cron = f"{due.minute} {due.hour} * * *"
-    t.save_and_publish(name, code.replace("cron: 0 3 * * *", f"cron: {cron}"), "by the schedule")
-    say(f"  the schedule is {cron}, at {due:%H:%M:%S} UTC")
+    t.save_and_publish(name, t.at_time(code, due), "by the schedule")
+    say(f"  the schedule is at {due:%H:%M:%S} UTC")
 
     def scheduled():
         return [r for r in t.portal("GET", f"/automations/{name}/runs")["runs"] if r["startKind"] == "schedule"]
@@ -350,7 +373,8 @@ def older_catalog(t):
 
 def older_portal(t):
     """The last release's portal-api with the catalog under test."""
-    older.portal(t, (HERE / "nightly.yaml").read_text())
+    failed = set_up(t, titles=1)
+    older.portal(t, (HERE / "nightly.yaml").read_text(), failed)
 
 
 SCENARIOS = {

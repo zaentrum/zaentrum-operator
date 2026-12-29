@@ -10,21 +10,43 @@ through the door between portal-api and it.
 
 | Scenario | What it goes through |
 |---|---|
-| `nightly` | three titles whose files are broken stand failed. The flow of `nightly.yaml` is made, saved as code, published and started by hand: it finds them, tries them again with one call, and tells the admins. Then the same by its schedule, two minutes ahead. Each run's notice is there once for two admins, and each sees it for themselves, one by one or all at once. The platform's settings are refused without an operator, and no alert says the automation stopped |
+| `nightly` | three titles whose files are broken stand failed. The flow of `nightly.yaml` is made, saved as code, published and started by hand: it finds them, tries them again with one call, and tells the admins. Then the same by its schedule, two minutes ahead. Each run's notice is there once for two admins, and each sees it for themselves, one by one or all at once. The platform's settings are refused without an operator, and no alert says the automation stopped. The catalog offers the command `older-catalog` holds the last release to lack |
 | `killed-before` | two portal-apis beside each other on one database; portal-api is ended by force (`SIGKILL`) at every write of a run's log before it is kept, and with a request under way that the catalog never gets. The other portal-api carries each run to its end, and retry all is done once |
 | `killed-after` | the same with every write kept, the writer ended before it learns of it, and with requests the catalog has: its answer never reaches portal-api, or it gets the request only after the sender is gone |
 | `held` | a run held in its middle, after the catalog said what failed: paused and resumed; its approval withdrawn; automations switched off and on; retry all declared otherwise than approved, as an update of the catalog might, which fails the run and raises the alert until a run ends done again. And the pass of retry all, taken from its request and sent again: the same request, another request, another route, portal-api's own routes, and once the pass has run out |
 | `restored` | the platform's databases dumped with the platform's own backup while a run is under way, two runs later put back with its own restore: every automation is paused, the run under way is stopped, nothing is called; **resume restored** lets them go on, and nothing is called twice. The two are the scripts of the chart's Jobs (`files/postgres-backup.sh`, `files/postgres-restore.sh`), run as the Jobs run them, with their settings: a Job itself needs a cluster |
-| `older-catalog` | the last release's katalog-manager with the portal-api under test: the nightly retry runs to its end; for a command the release has not, the palette, the draft, publishing and a start by hand say that it can't be done, and every request is answered |
-| `older-portal` | the last release's portal-api, which keeps and approves automations and has nothing that runs them: published with a schedule two minutes ahead, its time passes and nothing is sent to the catalog; there is no start and no run |
+| `older-catalog` | the last release's katalog-manager with the portal-api under test: the nightly retry runs to its end. For a command the release has not, the palette leaves it out, the draft and publishing answer `not-offered` for that step, and there is nothing to start; every request is answered |
+| `older-portal` | the last release's portal-api with the catalog under test. Whether it runs automations is read from it: whether an automation has runs. Without a runner (v0.8.0), published with a schedule two minutes ahead, its time passes, nothing is sent to the catalog and nothing is lost. With one, the flow runs against the catalog under test |
+
+A schedule that comes due while a scenario runs would start a run of its own, so
+the flows are published with a time about twelve hours from the clock. Only where
+the clock itself is tested is it two minutes ahead: `nightly`'s second run, and
+`older-portal` without a runner.
 
 A **moment** is a write of the run's log or a call under way. A write is held in
 the database: a trigger of the test's waits there for a lock the test holds. A
 call is held at the door (`door.py`). What is done once is read at the door (every
 request of retry all has the run's key `<run>/again:1/1` and the one answer) and
 at the catalog (each failed step ran once more). The killed test is two
-scenarios, so that each ends within its time; together they are thirty moments
-and more.
+scenarios, so that each ends within its time; together they are 31 moments. The
+writes are read from the transactions of the run's log after one run that nothing
+ends, and have to be the ones `killed.py` names. A write elsewhere is not among
+them: what portal-api writes to another table alone is not a moment here.
+
+## At a release
+
+`versions.json` pins under `released` the release the `older` scenarios take.
+Whoever finishes a platform release raises it to that release, in the same hour.
+When a scenario then goes red:
+
+- `older-catalog`, at the palette or at the refusal: the release's catalog has
+  `catalog storages move`. Name in `older.py` (`LACKS`, `MOVE`, `NOT_OFFERED`) a
+  command the catalog under test has and the release has not; where there is none,
+  the part about a missing command goes.
+- `older-portal`: it takes the branch the release calls for by itself. Red then
+  says that the release does not go with the catalog under test, which is a
+  finding, or that runs have changed since the release, which the checks of a run
+  (`automations.py`) have to learn.
 
 ## Run it
 
@@ -53,6 +75,12 @@ python3 test/automations/automations.py nightly --work <folder>
 
 - `../common/standin.py`: the sign-in, the film database, which knows no title,
   and the doors, which write down what goes through.
+- In `restored`, the settings of the two scripts. They are a copy, not read from
+  the rendered chart: of the `env` of the `backup` container in
+  `templates/backup.yaml` (CronJob `zaentrum-backup`) and of the `restore`
+  container in `templates/postgres-restore.yaml`. Left out: `RECORD_DIR`, so the
+  set has no `backup.json`; the operator's `PLATFORM_UID`, `KEEP_BEFORE`,
+  `KEEP_LAST_BEFORE` and `RESTORED_AT`; and the restore's `identity` container.
 - In `killed`, a trigger in the portal's database, which makes a write wait.
 - The door between portal-api and the catalog can hold a request or its answer,
   and give the catalog's descriptor with one command declared otherwise.

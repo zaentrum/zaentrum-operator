@@ -15,7 +15,12 @@ on:
         description: One tag for all services, as v0.8.0; versions named above win
         default: ''
   pull_request:
-    paths: ['test/automations/**', 'test/common/**', '.github/workflows/automations.yml']
+    # the database scripts too: restored runs them
+    paths:
+      - 'test/automations/**'
+      - 'test/common/**'
+      - 'operator/platform/chart/files/postgres-*.sh'
+      - '.github/workflows/automations.yml'
   schedule:
     - cron: '47 1 * * *'
 

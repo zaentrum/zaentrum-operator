@@ -49,7 +49,7 @@ def run(t, name, code, failed):
 
     # a second automation, so that "every" is more than one
     other = t.portal("POST", "/automations", {"title": "weekly retry", "key": "weekly-retry"}, want=201)["name"]
-    t.save_and_publish(other, code.replace("title: nightly retry", "title: weekly retry").replace("cron: 0 3 * * *", "cron: 0 4 * * 0"),
+    t.save_and_publish(other, t.far_off(code.replace("title: nightly retry", "title: weekly retry"), weekly=True),
                        "the second")
     names = [name, other]
 

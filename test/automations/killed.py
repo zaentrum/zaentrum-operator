@@ -16,6 +16,10 @@ from stand import Stopped, say
 LOCK = 4711  # the lock of the test's that a held write waits for
 RETRY, FIND = "retryFailed", "processingOverview"  # what the two calls of the flow are told by in their documents
 PORTALS = ("portal-api", "portal-api-2")
+# The writes of a run of nightly retry that nothing ends, each one transaction of the run's log: the number of its
+# first entry and what it writes. A write more or less than these is for somebody to look at.
+WRITES = [(1, "start"), (2, "place"), (3, "step"), (4, "call"), (5, "answer + exit"), (7, "step + exit"), (9, "step"),
+          (10, "call"), (11, "answer + exit"), (13, "step + exit"), (15, "end")]
 
 # The gate of the writes. The row is held once, at the entry the test names: by the trigger that runs as the row is
 # added, so that ending the writer leaves nothing of the write, or by the one that runs as the write is committed, so
@@ -223,6 +227,8 @@ def run(t, name, failed, kept):
         f"SELECT min(number), string_agg(kind, ' + ' ORDER BY number) FROM automation_run_log WHERE run = '{first}' "
         "GROUP BY xmin::text ORDER BY 1", "portal")]
     say(f"  the writes of a run: {writes}")
+    t.holds("the writes of a run's log are the ones this test names: none new, none gone", writes == WRITES,
+            {"new": [w for w in writes if w not in WRITES], "gone": [w for w in WRITES if w not in writes], "are": writes})
 
     killed = Killed(t, name, failed)
     gate = Gate(t.s)
@@ -240,9 +246,8 @@ def run(t, name, failed, kept):
         t.part(f"ended with a call under way ({operation}, {phase}, {'dropped' if drop else 'sent late'}"
                f"{', both' if both else ''})", killed.at_a_call, operation, phase, drop, both)
 
-    # the two scenarios together are 30 moments and more
-    t.holds("portal-api was ended at 15 moments of a run or more", killed.moments >= 15,
-            f"{killed.moments}: {len(writes)} writes and {len(calls)} calls")
+    t.holds(f"portal-api was ended at each of {len(WRITES)} writes and {len(calls)} calls",
+            killed.moments == len(WRITES) + len(calls), f"{killed.moments}: {len(writes)} writes and {len(calls)} calls")
     twice = [what for what, count in killed.sent if count > 1]
     t.notes.append(f"portal-api was ended at {killed.moments} moments: {len(writes)} writes of a run's log, each "
                    f"{'kept' if kept else 'lost'}, and {len(calls)} calls under way. Retry all went to the catalog twice, "

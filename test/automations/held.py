@@ -82,7 +82,7 @@ def withdrawn(t, name, code):
     refused(t, "withdrawn: nothing is started by hand", "POST", f"/automations/{name}/start", 409, "not-approved")
     time.sleep(10)
     t.holds("withdrawn: retry all was never called", not retried(t, since), retried(t, since))
-    t.save_and_publish(name, code.replace("cron: 0 3 * * *", "cron: 0 4 * * *"), "approved again")
+    t.save_and_publish(name, t.far_off(code, hours=13), "approved again")  # another time, so another version
 
 
 def switched_off(t, name, code):
