@@ -1,0 +1,8 @@
+{
+  "under test": {
+    "portal-api": "main",
+    "katalog-manager": "main",
+    "analyzer": "main"
+  },
+  "released": "image:v0.8.0"
+}

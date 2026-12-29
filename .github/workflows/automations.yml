@@ -1,0 +1,63 @@
+# An automation from its making to its end, on the platform's services together
+# (test/automations/README.md): by hand with the versions to test, on a pull
+# request that changes the test, and every night on the images main has published.
+name: automations
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: >-
+          Versions other than those of test/automations/versions.json, as "portal-api=main analyzer=image:v0.8.0":
+          a branch, a tag or a commit is built, image:<tag> is pulled
+        default: ''
+      images:
+        description: One tag for all services, as v0.8.0; versions named above win
+        default: ''
+  pull_request:
+    paths: ['test/automations/**', 'test/common/**', '.github/workflows/automations.yml']
+  schedule:
+    - cron: '47 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automations-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  automations:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [nightly]
+    steps:
+      - uses: actions/checkout@v4
+      - name: ${{ matrix.scenario }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+          IMAGES: ${{ github.event_name == 'schedule' && 'latest' || inputs.images }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set --
+          if [ -n "$IMAGES" ]; then
+            for service in portal-api katalog-manager analyzer; do
+              set -- "$@" --set "$service=image:$IMAGES"
+            done
+          fi
+          for one in $VERSIONS; do set -- "$@" --set "$one"; done
+          mkdir -p "$RUNNER_TEMP/automations"
+          python3 test/automations/automations.py "$SCENARIO" --work "$RUNNER_TEMP/automations" "$@"
+      # The services' logs, what went through the door, the bus and the rows of
+      # both databases.
+      - name: keep what shows why
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: automations-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/automations/out
+          retention-days: 14

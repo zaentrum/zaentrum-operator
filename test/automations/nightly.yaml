@@ -1,0 +1,52 @@
+# Every night, what failed is tried again.
+flow: 1
+title: nightly retry
+
+starts:
+  - id: nightly
+    kind: schedule
+    cron: 0 3 * * *
+    next: failed-steps
+  - id: by-hand
+    kind: hand
+    next: failed-steps
+
+steps:
+  - id: failed-steps
+    kind: action
+    command: catalog failed
+    next: some
+
+  - id: some
+    kind: choose
+    value: "{failed-steps.failedTotal}"
+    cases:
+      - name: some
+        least: 1
+        next: again
+    otherwise: none
+
+  - id: again
+    kind: action
+    command: catalog retry all
+    next: told
+
+  - id: told
+    kind: tell
+    title: tried again
+    show:
+      "failed steps": "{failed-steps.failedTotal}"
+      "tried again": "{again.retried}"
+
+  - id: none
+    kind: end
+    outcome: done
+
+layout:
+  nightly: [0, 0]
+  by-hand: [0, 100]
+  failed-steps: [216, 0]
+  some: [432, 0]
+  again: [648, 0]
+  told: [864, 0]
+  none: [648, 120]
