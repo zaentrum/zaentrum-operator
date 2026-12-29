@@ -3,7 +3,9 @@
 One process, the standard library alone:
 
 - the sign-in, on :9000: an issuer with its keys, the client-credentials grant
-  the workers use, and /mint, which gives the test a token of any client and role;
+  the workers use, the authorization code with PKCE and the refresh token a page
+  in a browser asks for (one person, an admin, with no form), and /mint, which
+  gives the test a token of any client and role;
 - the film database, on :443 with the test's own certificate: it knows no title,
   so every title keeps the name it came with and goes on;
 - a door in front of the catalog for each of its callers (DOORS): what goes
@@ -17,6 +19,7 @@ import http.client
 import json
 import os
 import random
+import secrets
 import ssl
 import threading
 import time
@@ -78,14 +81,40 @@ def b64(raw):
 
 def token(client, roles):
     now = int(time.time())
+    return signed({"iss": ISSUER, "sub": client, "azp": client, "aud": AUDIENCE, "iat": now, "exp": now + 4 * 3600,
+                   "preferred_username": client, "realm_access": {"roles": roles}})
+
+
+def signed(claims):
     head = {"alg": "RS256", "typ": "JWT", "kid": "places"}
-    claims = {"iss": ISSUER, "sub": client, "azp": client, "aud": AUDIENCE, "iat": now, "exp": now + 4 * 3600,
-              "preferred_username": client, "realm_access": {"roles": roles}}
     said = b64(json.dumps(head).encode()) + "." + b64(json.dumps(claims).encode())
     size = (N.bit_length() + 7) // 8
     digest = SHA256 + hashlib.sha256(said.encode()).digest()
     block = b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
     return said + "." + b64(pow(int.from_bytes(block, "big"), D, N).to_bytes(size, "big"))
+
+
+# ---- a person's sign-in, in a browser
+#
+# The browser asks through a front door, which says by the header PUBLIC under which address the browser has the
+# sign-in: the endpoints are then named there. There is no form: whoever asks is the one person, an admin.
+
+PUBLIC = "X-Public-Realm"
+PERSON, PERSON_ROLES = "admin", ["zaentrum-admin"]
+PERSON_SECONDS = 120  # how long an access token holds: a page that stays open has to renew it
+codes = {}  # code: what its sign-in was asked with
+sessions = {}  # refresh token: (client, when signed in)
+
+
+def person_tokens(client, since, nonce=""):
+    now, refresh = int(time.time()), secrets.token_urlsafe(32)
+    sessions[refresh] = (client, since)
+    who = {"iss": ISSUER, "sub": PERSON, "azp": client, "preferred_username": PERSON, "auth_time": since, "iat": now,
+           "exp": now + PERSON_SECONDS}
+    return {"access_token": signed(who | {"aud": AUDIENCE, "realm_access": {"roles": PERSON_ROLES}}),
+            "id_token": signed(who | {"aud": client} | ({"nonce": nonce} if nonce else {})),
+            "refresh_token": refresh, "token_type": "Bearer", "expires_in": PERSON_SECONDS,
+            "scope": "openid profile email"}
 
 
 # ---- the servers
@@ -113,9 +142,12 @@ class SignIn(Quiet):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/realm/.well-known/openid-configuration":
-            self.answer(200, {"issuer": ISSUER, "jwks_uri": ISSUER + "/keys", "token_endpoint": ISSUER + "/token",
-                              "authorization_endpoint": ISSUER + "/auth", "response_types_supported": ["code"],
+            at = self.headers.get(PUBLIC) or ISSUER
+            self.answer(200, {"issuer": ISSUER, "jwks_uri": at + "/keys", "token_endpoint": at + "/token",
+                              "authorization_endpoint": at + "/auth", "response_types_supported": ["code"],
                               "subject_types_supported": ["public"], "id_token_signing_alg_values_supported": ["RS256"]})
+        elif url.path == "/realm/auth":
+            self.sign_in(urllib.parse.parse_qs(url.query))
         elif url.path == "/realm/keys":
             size = (N.bit_length() + 7) // 8
             self.answer(200, {"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "places",
@@ -126,8 +158,41 @@ class SignIn(Quiet):
         else:
             self.answer(404, {"error": "not found"})
 
+    def sign_in(self, asked):
+        """Sends the browser back at once with a code, as a sign-in service does where the person is signed in."""
+        one = lambda name: asked.get(name, [""])[0]
+        if one("response_type") != "code" or one("code_challenge_method") != "S256" or not (
+                one("code_challenge") and one("redirect_uri") and one("client_id")):
+            return self.answer(400, {"error": "invalid_request"})
+        code = secrets.token_urlsafe(32)
+        codes[code] = {name: one(name) for name in ("client_id", "redirect_uri", "code_challenge", "nonce")}
+        self.send_response(302)
+        self.send_header("Location", one("redirect_uri") + "?" + urllib.parse.urlencode({"code": code, "state": one("state")}))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def person(self, grant, form):
+        """The tokens of the person, for a code with its proof or for a refresh token."""
+        one = lambda name: form.get(name, [""])[0]
+        if grant == "authorization_code":
+            asked = codes.pop(one("code"), None)  # a code is good once
+            proof = b64(hashlib.sha256(one("code_verifier").encode()).digest())
+            if not asked or proof != asked["code_challenge"] or any(one(n) != asked[n] for n in ("client_id", "redirect_uri")):
+                return self.answer(400, {"error": "invalid_grant"})
+            tokens = person_tokens(asked["client_id"], int(time.time()), asked["nonce"])
+        else:
+            held = sessions.get(one("refresh_token"))
+            if not held or one("client_id") != held[0]:
+                return self.answer(400, {"error": "invalid_grant"})
+            tokens = person_tokens(*held)
+        print(f"standin: tokens for {grant}", flush=True)
+        self.answer(200, tokens)
+
     def do_POST(self):
         form = urllib.parse.parse_qs(self.body().decode())
+        grant = form.get("grant_type", [""])[0]
+        if grant in ("authorization_code", "refresh_token"):
+            return self.person(grant, form)
         client = form.get("client_id", [""])[0]
         basic = self.headers.get("Authorization", "")
         if basic.startswith("Basic "):

@@ -39,9 +39,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [nightly, killed-before, killed-after, held, restored, older-catalog, older-portal]
+        scenario: [nightly, killed-before, killed-after, held, restored, older-catalog, older-portal, page]
     steps:
       - uses: actions/checkout@v4
+      # the browser's test (test/automations/page), with the Node the portal's own tests run on
+      - if: matrix.scenario == 'page'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: ${{ matrix.scenario }}
         env:
           VERSIONS: ${{ inputs.versions }}
@@ -50,7 +55,7 @@ jobs:
         run: |
           set --
           if [ -n "$IMAGES" ]; then
-            for service in portal-api katalog-manager analyzer; do
+            for service in portal-api katalog-manager analyzer zaentrum-portal; do
               set -- "$@" --set "$service=image:$IMAGES"
             done
           fi

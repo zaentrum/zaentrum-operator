@@ -1,0 +1,13 @@
+{
+  "name": "automations-page",
+  "private": true,
+  "description": "The browser's part of the scenario page (../automations.py)",
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^24.13.2",
+    "typescript": "~5.7.2"
+  }
+}

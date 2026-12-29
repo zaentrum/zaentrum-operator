@@ -2,7 +2,8 @@
   "under test": {
     "portal-api": "main",
     "katalog-manager": "main",
-    "analyzer": "main"
+    "analyzer": "main",
+    "zaentrum-portal": "main"
   },
   "released": "image:v0.8.0"
 }

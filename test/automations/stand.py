@@ -1,5 +1,6 @@
 """The services an automation goes through, as containers, on what every stand has (../common/containers.py):
-portal-api, katalog-manager and the analyzer, with the door of door.py between portal-api and the catalog."""
+portal-api, katalog-manager and the analyzer, with the door of door.py between portal-api and the catalog. Where an
+image of the portal's web is given, that too, and in front of both the one address a browser has (front.conf)."""
 
 import json
 import pathlib
@@ -11,6 +12,7 @@ sys.path.insert(0, str(HERE.parent / "common"))
 from containers import COMMON, ISSUER, Containers, Stopped, run, say  # noqa: E402
 
 SERVICES = ("portal-api", "katalog-manager", "analyzer")
+WEB = "zaentrum-portal"  # the portal's web, for the scenario with a browser
 # where a service is built from, where that is not the repository of its own name: (repository, folder)
 BUILT_FROM = {"portal-api": ("zaentrum-portal", "server")}
 MEDIA = "/var/lib/katalog"  # where katalog-manager and the analyzer have the one storage
@@ -21,7 +23,9 @@ class Stand(Containers):
     TOOLS = "analyzer"
     # the platform's databases, as the chart names them; the stand's services use two, the others are there and empty
     DATABASES = ("chino", "katalog", "keycloak", "portal")
-    PORTS = {"katalog-manager": 18081, "standin": 18085, "door": 18086, "portal-api": 18087, "portal-api-2": 18088}
+    PORTS = {"katalog-manager": 18081, "standin": 18085, "door": 18086, "portal-api": 18087, "portal-api-2": 18088,
+             "front": 18080}
+    ADDRESS = f"http://localhost:{PORTS['front']}"  # the platform's, as a browser has it
     # the portal-apis that can run beside each other on the one database, and the door's port each calls the catalog by
     PORTALS = {"portal-api": 9106, "portal-api-2": 9107}
     # two admins: what an automation tells is told to both, and seen by each alone
@@ -32,6 +36,7 @@ class Stand(Containers):
         self.media = work / "media"
         self.door = self.out / "door"  # what went through the door
         self.switched_off = False  # whether portal-api is given automations switched off
+        self.page = WEB in images  # whether there is a browser's way in
 
     def portal_env(self, name):
         """portal-api's settings, as the platform's chart gives them, automations switched on. Its name in the database
@@ -39,7 +44,9 @@ class Stand(Containers):
         return {
             "SERVER_PORT": "8080",
             "PG_URL": f"postgres://zaentrum:{self.password}@postgres:5432/portal?sslmode=disable&application_name={name}",
-            "OIDC_ISSUER": ISSUER, "PORTAL_ADMIN_ROLE": "zaentrum-admin", "PORTAL_ADMIN_CLIENTS": "admin,admin-two",
+            "OIDC_ISSUER": ISSUER, "PORTAL_ADMIN_ROLE": "zaentrum-admin",
+            # with a browser, the portal's web's own client too, as the chart has it
+            "PORTAL_ADMIN_CLIENTS": "admin,admin-two" + (",zaentrum-web" if self.page else ""),
             "PORTAL_KATALOG_MANAGER_URL": f"http://door:{self.PORTALS[name]}", "PORTAL_KATALOG_API_URL": "-",
             "PORTAL_AUTOMATIONS_ENABLED": str(not self.switched_off).lower(), "PORTAL_PUBLIC_URL": "http://platform.test",
             "PORTAL_PASS_KEY_FILE": "/pass/key"}
@@ -82,6 +89,11 @@ class Stand(Containers):
         # where the chart's backup and restore are run (restored.py)
         services["jobs"] = {"image": "postgres:16-alpine", "init": True, "entrypoint": ["sleep", "infinity"],
                             "volumes": [f"{self.work}/backups:/backups"]}
+        if self.page:
+            services[WEB] = {"image": self.images[WEB], "init": True, "environment": {"PUBLIC_ORIGIN": self.ADDRESS}}
+            services["front"] = {"image": "nginxinc/nginx-unprivileged:1.27-alpine", "init": True,
+                                 "ports": [f"127.0.0.1:{self.PORTS['front']}:8080"],
+                                 "volumes": [f"{HERE}/front.conf:/etc/nginx/conf.d/default.conf:ro"]}
         return {"name": self.PROJECT, "services": services}
 
     def start(self):

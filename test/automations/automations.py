@@ -2,12 +2,14 @@
 
     python3 automations.py <scenario> --work <folder> [--set <service>=<version> ...]
 
-What the test does with automations it does by portal-api's own routes. What it says of the catalog it reads from
-katalog-manager itself, and from what went through the door between the two.
+What the test does with automations it does by portal-api's own routes; the scenario page does it by the pages, in
+a browser (page/). What it says of the catalog it reads from katalog-manager itself, and from what went through the
+door between the two.
 """
 
 import datetime
 import json
+import os
 import pathlib
 import time
 
@@ -15,8 +17,9 @@ import held
 import killed
 import older
 import restored
-from stand import BUILT_FROM, HERE, MEDIA, SERVICES, Stand, Stopped, say
+from stand import BUILT_FROM, HERE, MEDIA, SERVICES, WEB, Stand, Stopped, say
 from containers import Checks, arguments, images_of, report, versions_named  # ../common, on the path by stand
+from containers import run as command
 
 ADMINS = ("admin", "admin-two")
 RUN_ENDS = ("done", "failed", "stopped")
@@ -228,7 +231,7 @@ class Test(Checks):
     # ---- what holds at the end
 
     def ends(self):
-        for name in (*SERVICES, "portal-api-2", "door", "standin", "kafka", "postgres"):
+        for name in (*SERVICES, "portal-api-2", "door", "standin", "kafka", "postgres", *((WEB, "front") if self.s.page else ())):
             self.s.keep_logs(name)
         self.s.bus()
         self.s.rows()
@@ -377,6 +380,47 @@ def older_portal(t):
     older.portal(t, (HERE / "nightly.yaml").read_text(), failed)
 
 
+def page(t):
+    """What an admin does on the first evening, by the pages alone: a browser, the portal's web, the services."""
+    failed = begin(t)
+    t.s.up(WEB)
+    t.s.up("front")  # nginx takes its upstreams' names as it starts: they have to be there
+    t.s.ready("front")
+    if t.part("an automation made, run and watched by its pages", in_a_browser, t, len(failed)):
+        t.part("what the services say of it", after_the_browser, t, failed)
+
+
+def in_a_browser(t, failed):
+    """The test of page/, which holds what a person sees. Its pictures are kept, and where it fails its trace and a
+    screenshot. Whether it passed."""
+    out = t.s.out / "page"
+    out.mkdir(exist_ok=True)
+    env = os.environ | {"BASE_URL": t.s.ADDRESS, "OUT": str(out), "FAILED": str(failed)}
+    for install in (("npm", "ci", "--no-audit", "--no-fund"),
+                    ("npx", "playwright", "install", "--with-deps", "--only-shell", "chromium")):
+        command(*install, cwd=HERE / "page", env=env, timeout=900)
+    done = command("npx", "playwright", "test", cwd=HERE / "page", env=env, timeout=1200, check=False)
+    said = done.stdout + done.stderr
+    print(said, flush=True)
+    (out / "playwright.txt").write_text(said)
+    return t.holds("the browser's test passes", done.returncode == 0, said[max(said.find("  1) "), 0):])
+
+
+def after_the_browser(t, failed):
+    runs = t.portal("GET", "/automations/own.nightly-retry/runs")["runs"]
+    if not t.holds("one run, started by hand, and none by the schedule", [r["startKind"] for r in runs] == ["hand"], runs):
+        return
+    t.a_night(runs[0]["id"], failed, "by run now", (0, 0))
+    t.failed_again(failed)
+    t.told([runs[0]["id"]])
+    signed = t.s.compose("logs", "--no-color", "--no-log-prefix", "standin", check=False).stdout
+    t.notes.append(f"The browser was given tokens {signed.count('tokens for authorization_code')} time(s) for a code with "
+                   f"PKCE and {signed.count('tokens for refresh_token')} time(s) for a refresh token.")
+    offered = t.s.out / "page" / "offered.json"
+    if offered.exists():
+        t.notes.append(f"Values from before that the forms offered: `{offered.read_text()}`")
+
+
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
@@ -386,6 +430,7 @@ SCENARIOS = {
     "restored": (databases_put_back, ()),
     "older-catalog": (older_catalog, ("katalog-manager",)),
     "older-portal": (older_portal, ("portal-api",)),
+    "page": (page, ()),
 }
 
 
@@ -393,6 +438,8 @@ def main():
     args = arguments(SCENARIOS)
     scenario, released = SCENARIOS[args.scenario]
     versions = versions_named(json.loads((HERE / "versions.json").read_text()), args.set, released)
+    if args.scenario != "page":
+        del versions[WEB]  # the one scenario with a browser has the portal's web
 
     began, work = time.time(), args.work.resolve()
     (work / "out").mkdir(parents=True, exist_ok=True)

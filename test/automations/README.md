@@ -6,7 +6,8 @@ section Automations). It starts PostgreSQL, Kafka, portal-api with automations
 switched on, katalog-manager and the analyzer as containers, and drives an
 automation by portal-api's own routes: made, saved as code, published, started.
 What it says of the catalog it reads from katalog-manager, and from what went
-through the door between portal-api and it.
+through the door between portal-api and it. The scenario `page` does it by the
+pages instead, in a browser, with the portal's web in front.
 
 | Scenario | What it goes through |
 |---|---|
@@ -17,6 +18,7 @@ through the door between portal-api and it.
 | `restored` | the platform's databases dumped with the platform's own backup while a run is under way, two runs later put back with its own restore: every automation is paused, the run under way is stopped, nothing is called; **resume restored** lets them go on, and nothing is called twice. The two are the scripts of the chart's Jobs (`files/postgres-backup.sh`, `files/postgres-restore.sh`), run as the Jobs run them, with their settings: a Job itself needs a cluster |
 | `older-catalog` | the last release's katalog-manager with the portal-api under test: the nightly retry runs to its end. For a command the release has not, the palette leaves it out, the draft and publishing answer `not-offered` for that step, and there is nothing to start; every request is answered |
 | `older-portal` | the last release's portal-api with the catalog under test. Whether it runs automations is read from it: whether an automation has runs. Without a runner (v0.8.0), published with a schedule two minutes ahead, its time passes, nothing is sent to the catalog and nothing is lost. With one, the flow runs against the catalog under test |
+| `page` | what an admin does on the first evening, by mouse and keyboard in a browser (`page/nightly-retry.spec.ts`): signs in, opens the tile **automations**, makes `nightly retry`, draws the flow of `nightly.yaml` from nothing, reads it as code and compares it with `nightly.yaml` without its layout, changes the hour in the code and sees it in the form of the start, publishes, presses **run now** and watches the run on its drawing, opens the notice from the bell, and finds the automation on, its last run done, in the list. Then the services are asked: one run, by hand; retry all once; each failed step run once more; one notice |
 
 A schedule that comes due while a scenario runs would start a run of its own, so
 the flows are published with a time about twelve hours from the clock. Only where
@@ -65,16 +67,33 @@ A run keeps `automations-<scenario>`: `result.md`, the services' logs, what went
 through the door (`door/exchanges.jsonl`), what the analyzer asked
 (`exchanges.jsonl`), the bus and the rows of both databases.
 
-By hand on a Linux machine with Docker, Python 3.12 and OpenSSL:
+A run of `page` also keeps, under `page/`, four pictures of the pages (1,440 by
+900 at twice the pixels), the code of the flow that was drawn, what the browser
+said (`browser.txt`), and where it failed a trace and a screenshot (`failed/`).
+
+By hand on a Linux machine with Docker, Python 3.12 and OpenSSL, and for `page`
+Node 22 (it installs Chromium, by `npx playwright install --with-deps`):
 
 ```sh
 python3 test/automations/automations.py nightly --work <folder>
+python3 test/automations/automations.py page --work <folder>
+```
+
+The browser's test alone is type-checked without the stand:
+
+```sh
+cd test/automations/page && npm ci && npm run check
 ```
 
 ## What stands in for something
 
 - `../common/standin.py`: the sign-in, the film database, which knows no title,
-  and the doors, which write down what goes through.
+  and the doors, which write down what goes through. A browser is sent back with
+  a code at once, without a form, as the one person, an admin; its access token
+  holds two minutes, so that a page that stays open renews it.
+- In `page`, `front.conf` is the platform's one address: the paths of the chart's
+  Ingress to the services the stand has. `/api/config`, which chino-api answers,
+  is not there, and the portal's web takes the sign-in of its own origin.
 - In `restored`, the settings of the two scripts. They are a copy, not read from
   the rendered chart: of the `env` of the `backup` container in
   `templates/backup.yaml` (CronJob `zaentrum-backup`) and of the `restore`
