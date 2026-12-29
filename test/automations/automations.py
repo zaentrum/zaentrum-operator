@@ -155,17 +155,25 @@ class Test(Checks):
     def key_of(self, exchange):
         return next((v for k, v in exchange["headers"].items() if k.lower() == "idempotency-key"), None)
 
+    def key_for(self, run):
+        """The key of the first call of retry all in the run's first visit of that step."""
+        return f"{run}/again:1/1"
+
+    def went(self, doc):
+        """The steps a run went over, the first first: its page lists the last first."""
+        return [s["step"] for s in reversed(doc["steps"])]
+
     # ---- one run of nightly retry
 
     def a_night(self, run, failed, what, calls_before):
         """What holds of a run of the flow that found the failed steps."""
         doc = self.ended(run)
         say(f"  {what}: {json.dumps({k: doc.get(k) for k in ('state', 'reason', 'startKind', 'began', 'ended')})}")
-        went = {s["step"]: s.get("exit") for s in doc["steps"]}
+        exits = {s["step"]: s.get("exit") for s in doc["steps"]}
         self.holds(f"{what}: the run is done, over failed-steps, some, again and told",
-                   doc["state"] == "done" and [s["step"] for s in doc["steps"]] == ["failed-steps", "some", "again", "told"],
-                   {"state": doc["state"], "reason": doc.get("reason"), "steps": doc["steps"]})
-        say(f"  exits: {went}")
+                   doc["state"] == "done" and self.went(doc) == ["failed-steps", "some", "again", "told"],
+                   {"state": doc["state"], "reason": doc.get("reason"), "went": self.went(doc)})
+        say(f"  exits: {exits}")
         finds = self.calls("processingOverview")[calls_before[0]:]
         tries = self.calls("retryFailed")[calls_before[1]:]
         self.holds(f"{what}: the catalog was asked what failed once, without a key",
@@ -176,7 +184,8 @@ class Test(Checks):
             return
         answer = json.loads(tries[0]["answer"])
         got = (answer.get("data") or {}).get("retryFailed") or {}
-        self.holds(f"{what}: it was called with the run's key", self.key_of(tries[0]) == f"{run}/again/1", self.key_of(tries[0]))
+        self.holds(f"{what}: it was called with the run's key", self.key_of(tries[0]) == self.key_for(run),
+                   self.key_of(tries[0]))
         self.holds(f"{what}: the catalog tried the {len(failed)} failed steps again, of {len(self.titles)} titles",
                    tries[0]["status"] == 200 and got.get("retried") == len(failed) and got.get("items") == len(self.titles)
                    and not got.get("notSent"), tries[0]["answer"][:600])
