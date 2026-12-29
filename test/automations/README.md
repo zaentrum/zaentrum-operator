@@ -15,6 +15,8 @@ through the door between portal-api and it.
 | `killed-after` | the same with every write kept, the writer ended before it learns of it, and with requests the catalog has: its answer never reaches portal-api, or it gets the request only after the sender is gone |
 | `held` | a run held in its middle, after the catalog said what failed: paused and resumed; its approval withdrawn; automations switched off and on; retry all declared otherwise than approved, as an update of the catalog might. And the pass of retry all, taken from its request and sent again: the same request, another request, another route, portal-api's own routes, and once the pass has run out |
 | `restored` | the platform's databases dumped with the platform's own backup while a run is under way, two runs later put back with its own restore: every automation is paused, the run under way is stopped, nothing is called; **resume restored** lets them go on, and nothing is called twice. The two are the scripts of the chart's Jobs (`files/postgres-backup.sh`, `files/postgres-restore.sh`), run as the Jobs run them, with their settings: a Job itself needs a cluster |
+| `older-catalog` | the last release's katalog-manager with the portal-api under test: the palette, the draft, publishing and a start by hand each say what can't be done, and every request is answered |
+| `older-portal` | the last release's portal-api, which keeps and approves automations and has nothing that runs them: published with a schedule two minutes ahead, its time passes and nothing is sent to the catalog; there is no start and no run |
 
 A **moment** is a write of the run's log or a call under way. A write is held in
 the database: a trigger of the test's waits there for a lock the test holds. A

@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [nightly, killed-before, killed-after, held, restored]
+        scenario: [nightly, killed-before, killed-after, held, restored, older-catalog, older-portal]
     steps:
       - uses: actions/checkout@v4
       - name: ${{ matrix.scenario }}

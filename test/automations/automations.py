@@ -13,6 +13,7 @@ import time
 
 import held
 import killed
+import older
 import restored
 from stand import BUILT_FROM, HERE, MEDIA, SERVICES, Stand, Stopped, say
 from containers import Checks, arguments, images_of, report, versions_named  # ../common, on the path by stand
@@ -323,6 +324,16 @@ def held_up(t):
     held.run(t, name, code, failed)
 
 
+def older_catalog(t):
+    """The last release's katalog-manager with the portal under test."""
+    older.catalog(t, (HERE / "nightly.yaml").read_text())
+
+
+def older_portal(t):
+    """The last release's portal-api with the catalog under test."""
+    older.portal(t, (HERE / "nightly.yaml").read_text())
+
+
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
@@ -330,6 +341,8 @@ SCENARIOS = {
     "killed-after": (killed_after, ()),
     "held": (held_up, ()),
     "restored": (databases_put_back, ()),
+    "older-catalog": (older_catalog, ("katalog-manager",)),
+    "older-portal": (older_portal, ("portal-api",)),
 }
 
 
