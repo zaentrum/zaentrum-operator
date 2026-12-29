@@ -11,6 +11,16 @@ through the door between portal-api and it.
 | Scenario | What it goes through |
 |---|---|
 | `nightly` | three titles whose files are broken stand failed. The flow of `nightly.yaml` is made, saved as code, published and started by hand: it finds them, tries them again with one call, and tells the admins. Then the same by its schedule, two minutes ahead. Each run's notice is there once for two admins, and each sees it for themselves |
+| `killed-before` | two portal-apis beside each other on one database; portal-api is ended by force (`SIGKILL`) at every write of a run's log before it is kept, and with a request under way that the catalog never gets. The other portal-api carries each run to its end, and retry all is done once |
+| `killed-after` | the same with every write kept, the writer ended before it learns of it, and with requests the catalog has: its answer never reaches portal-api, or it gets the request only after the sender is gone |
+
+A **moment** is a write of the run's log or a call under way. A write is held in
+the database: a trigger of the test's waits there for a lock the test holds. A
+call is held at the door (`door.py`). What is done once is read at the door (every
+request of retry all has the run's key `<run>/again:1/1` and the one answer) and
+at the catalog (each failed step ran once more). The killed test is two
+scenarios, so that each ends within its time; together they are thirty moments
+and more.
 
 ## Run it
 
@@ -39,6 +49,8 @@ python3 test/automations/automations.py nightly --work <folder>
 
 - `../common/standin.py`: the sign-in, the film database, which knows no title,
   and the doors, which write down what goes through.
+- In `killed`, a trigger in the portal's database, which makes a write wait.
+- The door between portal-api and the catalog can hold a request or its answer.
 - The broken files: films made with ffmpeg, every byte of them turned over.
 - The catalog retries no failed step by itself here
   (`KATALOG_RETRY_MAX_ATTEMPTS=1`), so that whatever is tried again was tried

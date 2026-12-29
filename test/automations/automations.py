@@ -11,6 +11,7 @@ import json
 import pathlib
 import time
 
+import killed
 from stand import BUILT_FROM, HERE, MEDIA, SERVICES, Stand, Stopped, say
 from containers import Checks, arguments, images_of, report, versions_named  # ../common, on the path by stand
 
@@ -294,9 +295,23 @@ def by_schedule(t, name, code, first):
     t.told([first, runs[0]["id"]])
 
 
+def killed_before(t):
+    """portal-api ended at every write of a run before it is kept, and with a request the catalog never gets."""
+    failed = begin(t, titles=1)
+    killed.run(t, made(t)[0], failed, kept=False)
+
+
+def killed_after(t):
+    """portal-api ended at every write of a run as it is kept, and with a request the catalog has."""
+    failed = begin(t, titles=1)
+    killed.run(t, made(t)[0], failed, kept=True)
+
+
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
+    "killed-before": (killed_before, ()),
+    "killed-after": (killed_after, ()),
 }
 
 
