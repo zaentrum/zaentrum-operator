@@ -83,6 +83,10 @@ spec:
         env:
         - name: SERVER_PORT
           value: "8080"
+        # Nine tenths of the memory limit below, so that the garbage collector
+        # works harder before the limit ends the process.
+        - name: GOMEMLIMIT
+          value: 230MiB
         - name: OIDC_ISSUER
           value: {{ include "z.issuer" . }}
         - name: OIDC_AUDIENCE
@@ -236,7 +240,9 @@ spec:
           failureThreshold: 3
         resources:
           requests: { cpu: 20m, memory: 32Mi }
-          limits: { cpu: 200m, memory: 128Mi }
+          # An answer an automation reads may be 8 MiB, and is there several times
+          # while it is read. GOMEMLIMIT above goes with the limit.
+          limits: { cpu: 200m, memory: 256Mi }
         volumeMounts:
         # The Secret zaentrum-portal-pass, mounted rather than read into the
         # environment, so that a key replaced there reaches a running
