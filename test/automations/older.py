@@ -38,8 +38,12 @@ def up(t):
     t.s.start()
     t.s.up("katalog-manager")
     t.s.ready("katalog-manager")
-    t.s.up("door", "portal-api")
+    t.s.up("door")
+    t.s.ready("door")  # portal-api asks for the catalog's descriptor as it starts
+    t.s.up("portal-api")
     t.s.ready("portal-api")
+    t.s.wait("portal-api has the catalog's descriptor", lambda: any(
+        e["path"].startswith("/.well-known/") and e["status"] == 200 for e in t.s.exchanges()), 90, 3)
 
 
 def offered(t, ask):
@@ -61,7 +65,6 @@ def queried(t):
 def catalog(t, code):
     up(t)
     ask = Asked(t)
-    time.sleep(10)  # portal-api has asked for the descriptor
     names, palette = offered(t, ask)
     t.holds("the palette offers neither catalog failed nor catalog retry all", not set(NEEDS) & names, sorted(names))
 
@@ -98,7 +101,6 @@ def catalog(t, code):
 def portal(t, code):
     up(t)
     ask = Asked(t)
-    time.sleep(10)  # portal-api has asked for the descriptor
     status, made = ask("POST", "/automations", {"title": "nightly retry", "key": "nightly-retry"})
     if status != 201:
         raise Stopped(f"no automation was made: {status} {made}")

@@ -231,8 +231,10 @@ def begin(t, titles=3):
     t.s.start()
     t.s.up("katalog-manager")
     t.s.ready("katalog-manager")
-    t.s.up("analyzer", "door", "portal-api")
+    t.s.up("analyzer", "door")
     t.s.ready("analyzer")
+    t.s.ready("door")  # portal-api asks for the catalog's descriptor as it starts
+    t.s.up("portal-api")
     t.s.ready("portal-api")
     t.hand_over_broken(titles)
     failed = t.stand_failed()
