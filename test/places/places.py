@@ -5,20 +5,16 @@
 <folder>/media and <folder>/fast are the two storages, each a file system of its own.
 """
 
-import argparse
 import colorsys
-import concurrent.futures
 import json
-import os
 import pathlib
 import re
 import shutil
-import sys
 import time
-import traceback
 import urllib.parse
 
-from stack import APART, HERE, SERVICES, USUAL, VOLUMES, WORKERS, Stack, Stopped, resolve, say
+from stack import APART, HERE, SERVICES, USUAL, VOLUMES, WORKERS, Stack, Stopped, say
+from containers import Checks, arguments, images_of, report, versions_named  # ../common, on the path by stack
 
 ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 FAST_CLIENT = "hvc:2160,avc:2160,aac"  # an app that decodes a package's HEVC
@@ -37,37 +33,12 @@ class Title:
         return f"{self.key} ({self.codec}, {self.storage})"
 
 
-class Test:
+class Test(Checks):
     def __init__(self, stack):
-        self.s = stack
+        super().__init__(stack)
         self.titles = []
-        self.faults = []
-        self.held = 0
-        self.notes = []  # what a reader of a run that passed has to know
         self.kept = set()  # the files of extras, which stay in the work folder as long as their title does
         self.storages = True  # whether the catalog knows several storages
-
-    # ---- what holds and what does not
-
-    def holds(self, what, ok, shown=""):
-        if ok:
-            self.held += 1
-            say(f"  ok     {what}")
-        else:
-            text = shown if isinstance(shown, str) else json.dumps(shown, default=str)
-            self.faults.append((what, text[:3000]))
-            say(f"  FAULT  {what}\n         {text[:3000]}")
-        return bool(ok)
-
-    def part(self, what, do, *args, **kw):
-        """A part of a scenario: one that stops is a fault, and the others go on."""
-        say(f"== {what}")
-        try:
-            return do(*args, **kw)
-        except Stopped as e:
-            self.holds(what, False, str(e))
-        except Exception:
-            self.holds(what, False, traceback.format_exc())
 
     # ---- films
 
@@ -773,29 +744,13 @@ SCENARIOS = {
 
 
 def main():
-    args = argparse.ArgumentParser()
-    args.add_argument("scenario", choices=SCENARIOS)
-    args.add_argument("--work", type=pathlib.Path, required=True)
-    args.add_argument("--set", action="append", default=[], metavar="service=version")
-    args = args.parse_args()
+    args = arguments(SCENARIOS)
     scenario, places, released = SCENARIOS[args.scenario]
-    said = json.loads((HERE / "versions.json").read_text())
-    versions = dict(said["under test"])
-    for one in args.set:
-        name, _, version = one.partition("=")
-        if name not in versions or not version:
-            sys.exit(f"--set {one}: a service of {', '.join(versions)}, =, and its version")
-        versions[name] = version
-    versions |= {name: said["released"] for name in released}
+    versions = versions_named(json.loads((HERE / "versions.json").read_text()), args.set, released)
 
     began, work = time.time(), args.work.resolve()
     (work / "out").mkdir(parents=True, exist_ok=True)
-    images, shown = {}, {}
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        for name, (image, what) in zip(versions, pool.map(lambda n: resolve(n, versions[n], work), versions)):
-            images[name], shown[name] = image, what
-            say(f"{name}: {what}")
-    say(f"the images are there after {time.time() - began:.0f} s")
+    images, shown = images_of(versions, work, Stack.PROJECT, began)
 
     stack = Stack(work, images, places or dict.fromkeys(APART, USUAL))
     stack.new_catalog = "katalog-manager" not in released
@@ -809,19 +764,7 @@ def main():
             stack.keep_logs(name)
         (stack.out / "containers.txt").write_text(stack.compose("ps", "-a", check=False).stdout)
         stack.down()
-    lines = [f"## {args.scenario}: " + (f"{len(test.faults)} faults" if test.faults else "passed"), "",
-             f"{test.held} checks held, {(time.time() - began) / 60:.0f} minutes", "",
-             *(line for note in test.notes for line in (note, "")), "| Service | Version |", "|---|---|",
-             *(f"| {n} | {v} |" for n, v in shown.items()), ""]
-    for what, why in test.faults:
-        lines += [f"**{what}**", "", "```", why[:1500], "```", ""]
-    text = "\n".join(lines)
-    print("\n" + text, flush=True)
-    (stack.out / "result.md").write_text(text)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(text + "\n")
-    sys.exit(1 if test.faults or not test.held else 0)
+    report(args.scenario, test, began, shown, stack.out)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ on:
         description: One tag for all services, as v0.8.0-rc.1; versions named above win
         default: ''
   pull_request:
-    paths: ['test/places/**', '.github/workflows/places.yml']
+    paths: ['test/places/**', 'test/common/**', '.github/workflows/places.yml']
   schedule:
     - cron: '17 1 * * *'
 

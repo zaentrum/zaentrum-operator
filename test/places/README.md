@@ -52,7 +52,7 @@ python3 test/places/places.py titles --work <folder>
 
 ## What stands in for something
 
-- `standin.py`: the sign-in (keys, the client-credentials grant, tokens of any
+- `../common/standin.py`: the sign-in (keys, the client-credentials grant, tokens of any
   role); the film database, which knows no title; and a door in front of the
   catalog and the live worker for each caller, which writes down what goes through.
 - The films: 24 to 30 seconds, made with ffmpeg, each of a colour of its own, by
