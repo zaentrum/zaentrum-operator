@@ -14,8 +14,6 @@ on:
       images:
         description: One tag for all services, as v0.8.0; versions named above win
         default: ''
-  push:
-    branches: [test/automations]
   pull_request:
     paths: ['test/automations/**', 'test/common/**', '.github/workflows/automations.yml']
   schedule:
