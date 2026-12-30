@@ -226,6 +226,13 @@ spec:
           value: /var/run/secrets/zaentrum/pass/key
         # Kafka event tap for the admin debug console (read-only tail + topology).
 {{ include "z.kafkaEnv" . | indent 8 }}
+{{- if .Values.eventStreaming.groupPrefix }}
+        # The consumer group the runner of automations reads the facts in,
+        # named for this instance on a shared broker. Without a prefix
+        # portal-api keeps its own default.
+        - name: PORTAL_AUTOMATIONS_GROUP
+          value: {{ include "z.kafkaGroup" (dict "root" $ "name" "portal-automations") }}
+{{- end }}
         livenessProbe:
           httpGet: { path: /actuator/health/liveness, port: http, scheme: HTTP }
           initialDelaySeconds: 5

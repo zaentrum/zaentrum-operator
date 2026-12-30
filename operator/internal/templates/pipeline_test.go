@@ -219,8 +219,8 @@ func sharedBrokerCR(groupPrefix string) *zaentrumv1alpha1.Zaentrum {
 }
 
 // Instances that share a broker never share a consumer group: every group the
-// pipeline's workers and the catalog enricher consume in carries
-// spec.eventStreaming.groupPrefix. A group two instances shared would be led by
+// pipeline's workers, the catalog enricher and portal-api's reader of facts
+// consume in carries spec.eventStreaming.groupPrefix. A group two instances shared would be led by
 // one of them, which cannot see the other's topics, and the other's workers
 // would be given no partition and process nothing. Without a prefix each group
 // keeps exactly the name it had, and with it its committed offsets — through
@@ -228,6 +228,8 @@ func sharedBrokerCR(groupPrefix string) *zaentrumv1alpha1.Zaentrum {
 // prefix does not name stays as it was: katalog-ingest's group, a legacy
 // scheduler's on other topics, and katalog-manager-api's KAFKA_GROUP_ID, which
 // katalog-manager does not read. Nor does the prefix reach a topic.
+// portal-api is told its group only where there is a prefix, with automations
+// on, off or unset: without one it keeps its own default and renders as before.
 func TestGroupPrefixNamesTheInstancesConsumerGroups(t *testing.T) {
 	consumers := []struct{ deployment, env, unprefixed, prefixed string }{
 		{"analyzer", "KAFKA_GROUP_ID", "analyzer-workers", "tenant-analyzer-workers"},
@@ -241,16 +243,35 @@ func TestGroupPrefixNamesTheInstancesConsumerGroups(t *testing.T) {
 		"features":       map[string]interface{}{"pipeline": true},
 		"eventStreaming": map[string]interface{}{"groupPrefix": "tenant-"},
 	})
-	for name, tc := range map[string]struct {
+	type render struct {
 		objs     []*unstructured.Unstructured
 		prefixed bool
-	}{
+	}
+	renders := map[string]render{
 		"operator, bundled":           {renderCR(t, pipelineCR("gpu")), false},
 		"operator, shared, no prefix": {renderCR(t, sharedBrokerCR("")), false},
 		"operator, shared, tenant-":   {renderCR(t, sharedBrokerCR("tenant-")), true},
 		"helm, values.yaml":           {helmRender(t, map[string]interface{}{"features": map[string]interface{}{"pipeline": true}}), false},
 		"helm, groupPrefix tenant-":   {helmPrefixed, true},
-	} {
+	}
+	yes, no := true, false
+	for state, enabled := range map[string]*bool{"on": &yes, "off": &no, "unset": nil} {
+		for _, prefix := range []string{"", "tenant-"} {
+			z := sharedBrokerCR(prefix)
+			z.Spec.Automations.Enabled = enabled
+			vals := map[string]interface{}{
+				"features":       map[string]interface{}{"pipeline": true},
+				"eventStreaming": map[string]interface{}{"groupPrefix": prefix},
+			}
+			if enabled != nil {
+				vals["automations"] = map[string]interface{}{"enabled": *enabled}
+			}
+			label := fmt.Sprintf("automations %s, prefix %q", state, prefix)
+			renders["operator, "+label] = render{renderCR(t, z), prefix != ""}
+			renders["helm, "+label] = render{helmRender(t, vals), prefix != ""}
+		}
+	}
+	for name, tc := range renders {
 		want := map[string]string{
 			"katalog-ingest KAFKA_GROUP_ID":      "zaentrum-demo",
 			"katalog-manager-api KAFKA_GROUP_ID": "zaentrum-demo",
@@ -260,6 +281,10 @@ func TestGroupPrefixNamesTheInstancesConsumerGroups(t *testing.T) {
 			if tc.prefixed {
 				want[c.deployment+" "+c.env] = c.prefixed
 			}
+		}
+		// portal-api has no unprefixed variable: its default is its own.
+		if tc.prefixed {
+			want["portal-api PORTAL_AUTOMATIONS_GROUP"] = "tenant-portal-automations"
 		}
 		assert.Equal(t, want, groupEnv(tc.objs), name)
 	}
