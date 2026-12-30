@@ -258,7 +258,9 @@ func TestGroupPrefixNamesTheInstancesConsumerGroups(t *testing.T) {
 	for state, enabled := range map[string]*bool{"on": &yes, "off": &no, "unset": nil} {
 		for _, prefix := range []string{"", "tenant-"} {
 			z := sharedBrokerCR(prefix)
-			z.Spec.Automations.Enabled = enabled
+			if enabled != nil {
+				z.Spec.Automations = &zaentrumv1alpha1.AutomationsSpec{Enabled: enabled}
+			}
 			vals := map[string]interface{}{
 				"features":       map[string]interface{}{"pipeline": true},
 				"eventStreaming": map[string]interface{}{"groupPrefix": prefix},
