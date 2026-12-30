@@ -210,9 +210,10 @@ eventStreaming:
   certSecret: ""            # external: secret in THIS namespace with user.crt/user.key/ca.crt (a copied KafkaUser secret); "" → plaintext
   topicPrefix: "stube."     # per-tenant topic namespace on a shared cluster (e.g. "zaentrum-beta.")
   # The instance's own consumer-group namespace on a shared broker, e.g.
-  # "tenant-": the pipeline workers' groups and the catalog enricher's carry it,
-  # so instances sharing a broker never share a group (one would lead it, unable
-  # to see the other's topics, and the other's workers would get no partition).
+  # "tenant-": the pipeline workers' groups, the catalog enricher's and the one
+  # portal-api reads the facts in carry it, so instances sharing a broker never
+  # share a group (one would lead it, unable to see the other's topics, and the
+  # other's workers would get no partition).
   # Empty: the groups keep their unprefixed names and their committed offsets. A
   # group a prefix newly names starts at the earliest offset its topics retain.
   groupPrefix: ""

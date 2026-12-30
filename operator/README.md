@@ -1530,7 +1530,7 @@ spec:
 | `bootstrap` | | the broker's bootstrap servers; required with `external` |
 | `certSecret` | plaintext | with `external`, a Secret in the platform's namespace with `user.crt`, `user.key` and `ca.crt`: the instance's broker user |
 | `topicPrefix` | `stube.` | the start of every topic the platform names |
-| `groupPrefix` | none | the start of every consumer group the pipeline's workers and the catalog enricher consume in |
+| `groupPrefix` | none | the start of every consumer group the pipeline's workers, the catalog enricher and portal-api's reader of facts consume in |
 
 On a shared broker every instance needs a topic prefix and a group prefix of
 its own, and a user whose ACLs allow its own topics and groups — on those
@@ -1545,10 +1545,15 @@ With `groupPrefix: tenant-` the groups are
 | transcoder | `KAFKA_GROUP_ID`, `EXTRAS_GROUP_ID` | `tenant-transcoder-workers`, `tenant-transcoder-extras` |
 | packager | `KAFKA_GROUP_ID`, `EXTRAS_GROUP_ID` | `tenant-packager-workers`, `tenant-packager-extras` |
 | katalog-manager-api | `KAFKA_ENRICHER_GROUP` | `tenant-katalog-enricher` |
+| portal-api | `PORTAL_AUTOMATIONS_GROUP` | `tenant-portal-automations` |
 
 and without it the same names without `tenant-`, as before the field existed.
+portal-api is given its variable only where there is a prefix, with automations
+on or off; without one its own default is `portal-automations`.
 chino-api's and katalog-manager-api's other groups are each pod's own, named
-after the pod.
+after the pod. So is the group of portal-api's event view,
+`portal-event-tap-<pod>`: it carries no prefix, and the broker's ACLs have to
+allow it by its own name.
 
 `groupPrefix` has no default, so an instance that already consumes keeps its
 groups and their committed offsets. Setting it moves the workers to groups
