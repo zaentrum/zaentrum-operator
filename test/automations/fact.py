@@ -155,8 +155,8 @@ def notices(t, who="admin"):
 
 
 def told(t, run):
-    """What the run told, by title."""
-    return [n["title"] for n in notices(t)["notices"] if n.get("run") == run]
+    """What the run told: the titles of its tell steps. A notice's own title is the automation's."""
+    return [n["step"] for n in notices(t)["notices"] if n.get("run") == run]
 
 
 # ---- the parts
@@ -232,7 +232,8 @@ def three_questions(t):
     asked = {q["run"]: q for q in bell["questions"]}
     t.holds("each run's question stands in questions[], with the title's id and the step in its shows",
             bell["questionsTotal"] == 3 and len(asked) == 3 and all(
-                (q := asked.get(d["id"])) and (q["automation"], q["title"]) == (AUTOMATION, "try again")
+                (q := asked.get(d["id"]))
+                and (q["automation"], q["title"], q["step"]) == (AUTOMATION, "retry what failed", "try again")
                 and {s["name"]: s["value"] for s in q["shows"]}
                 == {"title": item, "step": said.get(d["fact"]["eventId"], {}).get("step")} for d, item in zip(docs, three)),
             bell)
