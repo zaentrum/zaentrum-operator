@@ -383,6 +383,17 @@ applied, and once:
 | `zaentrum-people` | `client-secret`, `deletion-token` | the `zaentrum-people` client, which portal-api manages the realm's people with; the token chino-api and portal-api delete an account with ([below](#people-and-their-rights)) (bundled identity) |
 | `zaentrum-live-worker` | `token` | the live worker's bearer token, which chino-stream sends ([below](#live-encodes-specliveworker)) (with `spec.liveWorker.enabled`) |
 
+chino-api, chino-stream and katalog-manager read `zaentrum-stream-signing`. Beside
+the playback links, chino-api signs with a key derived from it what it tells
+katalog-manager: how many people say that a title is the wrong movie, series or
+episode. It needs no account at the identity provider for that. An installation
+that runs the services without the operator gives both the same
+`STREAM_SIGNING_KEY` (at least 16 bytes, base64; `openssl rand -base64 32`), and
+chino-api katalog-manager's address as `KATALOG_MANAGER_URL`. Where either lacks
+the key, or the two differ, nobody is asked, and everything else works as before.
+chino-stream could make such a signature too, and with it nothing but a wrong
+number.
+
 Every value comes from `crypto/rand` and is alphanumeric, but for the pass key,
 which is a key in PEM. Each Secret is owned
 by the Zaentrum (it goes with the platform) and labelled

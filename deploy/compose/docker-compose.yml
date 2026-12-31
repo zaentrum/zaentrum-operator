@@ -96,6 +96,7 @@ services:
       <<: *oidc
       KATALOG_BASE_URL: "http://katalog-api:8080"
       STREAM_BASE_URL: "http://chino-stream:8080"
+      KATALOG_MANAGER_URL: "http://katalog-manager-api:8080"
       PG_URL: "postgres://zaentrum:${ZAENTRUM_DB_PASSWORD:?set ZAENTRUM_DB_PASSWORD: this profile ships no credentials}@postgres:5432/zaentrum?sslmode=disable"
       STREAM_SIGNING_KEY: "${ZAENTRUM_STREAM_SIGNING_KEY:?set ZAENTRUM_STREAM_SIGNING_KEY: this profile ships no credentials}"
     depends_on: [katalog-api, chino-stream]

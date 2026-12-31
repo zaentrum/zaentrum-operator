@@ -70,8 +70,9 @@ spec:
             # Config + catalog write DB.
             - name: PG_URL
               value: "postgres://$(DB_USER):$(DB_PASSWORD)@postgres:5432/zaentrum?sslmode=disable"
-            # Optional: present so the manager can mint signed playback URLs
-            # consistent with chino-api / chino-stream. Safe to leave unset.
+            # Shared with chino-api, which signs with a key derived from it how
+            # many people say that a title is the wrong one; without it the
+            # manager takes no such number and chino offers nobody to say it.
             - name: STREAM_SIGNING_KEY
               valueFrom:
                 secretKeyRef: { name: zaentrum-stream-signing, key: key, optional: true }
