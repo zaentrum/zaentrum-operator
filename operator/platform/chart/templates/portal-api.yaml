@@ -248,8 +248,10 @@ spec:
         resources:
           requests: { cpu: 20m, memory: 32Mi }
           # An answer an automation reads may be 8 MiB, and is there several times
-          # while it is read. GOMEMLIMIT above goes with the limit.
-          limits: { cpu: 200m, memory: 256Mi }
+          # while it is read: 256 MiB are portal-api's own, and GOMEMLIMIT above
+          # goes with them. The other 96 are the most the process of an
+          # automation's script may write to; with less, no script runs.
+          limits: { cpu: 200m, memory: 352Mi }
         volumeMounts:
         # The Secret zaentrum-portal-pass, mounted rather than read into the
         # environment, so that a key replaced there reaches a running
