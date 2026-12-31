@@ -13,6 +13,7 @@ import os
 import pathlib
 import time
 
+import fact
 import held
 import killed
 import older
@@ -45,8 +46,8 @@ class Test(Checks):
             raise Stopped(f"no film {made.name}: {err}")
         return bytes(255 - b for b in made.read_bytes())
 
-    def hand_over_broken(self, count=3):
-        for n in range(1, count + 1):
+    def hand_over_broken(self, count=3, first=1):
+        for n in range(first, first + count):
             name, year = f"Automation Film {n:02d}", 2000 + n
             (self.s.media / "media" / f"{name} ({year}).mkv").write_bytes(self.broken_film(n))
             status, _, got = self.s.http("POST", "katalog-manager", "/api/ingest", {
@@ -248,8 +249,8 @@ class Test(Checks):
 # ---- the scenarios
 
 
-def set_up(t, titles):
-    """The services up and the broken titles standing failed."""
+def services(t):
+    """The services up, with no title yet."""
     t.s.start()
     t.s.up("katalog-manager")
     t.s.ready("katalog-manager")
@@ -258,6 +259,11 @@ def set_up(t, titles):
     t.s.ready("door")  # portal-api asks for the catalog's descriptor as it starts
     t.s.up("portal-api")
     t.s.ready("portal-api")
+
+
+def set_up(t, titles):
+    """The services up and the broken titles standing failed."""
+    services(t)
     t.hand_over_broken(titles)
     failed = t.stand_failed()
     say(f"  failed: {t.shown(failed)}")
@@ -368,10 +374,18 @@ def held_up(t):
     held.run(t, name, code, failed)
 
 
+def by_a_fact(t):
+    """A flow that a fact starts, that asks the admins and waits for a fact. It hands its titles over itself, as it has
+    to say which came before the flow was approved."""
+    services(t)
+    fact.run(t)
+
+
 def older_catalog(t):
     """The last release's katalog-manager with the portal under test."""
     failed = begin(t, titles=1)
     older.catalog(t, made(t)[0], failed)
+    t.part("a flow by a fact that the last release neither declares nor sends", older.facts, t)
 
 
 def older_portal(t):
@@ -424,6 +438,7 @@ def after_the_browser(t, failed):
 SCENARIOS = {
     # name: (what it does, which services are of the last release)
     "nightly": (nightly, ()),
+    "fact": (by_a_fact, ()),
     "killed-before": (killed_before, ()),
     "killed-after": (killed_after, ()),
     "held": (held_up, ()),

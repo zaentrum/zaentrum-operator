@@ -10,9 +10,13 @@ import datetime
 import json
 import time
 
-from stand import Stopped, say
+from stand import HERE, Stopped, say
 
 SOON = 30  # within so many seconds every request is answered
+# the fact the flow of fact.yaml starts by and waits for, which the last release's catalog neither declares nor sends
+FACT = "catalog.step.ended"
+DECLARED = {"name": FACT, "label": "step ended", "data": ["title", "file"]}
+NOT_SENT = {("starts/failed/fact", "not-offered"), ("steps/ran/fact", "not-offered")}
 OWN = ("catalog failed", "catalog retry all")  # the commands of nightly retry, which the last release's catalog has too
 # a command of the catalog's that the last release has not, and a flow that calls it; nightly holds the catalog under
 # test to offer it
@@ -130,6 +134,83 @@ def catalog(t, name, failed):
     t.notes.append(f"With the last release's katalog-manager: the nightly retry runs to its end. It has no `{LACKS}`: "
                    f"the draft of a flow calling it says `{json.dumps(problems)[:300]}`, publishing answers "
                    f"`{json.dumps(published)[:200]}`.")
+
+
+def facts(t):
+    """A flow by a fact with the last release's catalog, which declares no facts and sends none. Then as after going back
+    to it from a catalog that declared them: the flow stands approved, and nothing sends its fact. That catalog is the
+    last release's with the fact put into its descriptor at the door."""
+    ask = Asked(t)
+    code = (HERE / "fact.yaml").read_text()
+
+    def offered_facts():
+        status, got = ask("GET", "/automation-steps")
+        return got["facts"] if status == 200 else None
+
+    def publish(name):
+        status, asked = ask("GET", f"/automations/{name}/changes")
+        asked = said(asked) if status == 200 else {}
+        return ask("POST", f"/automations/{name}/publish", {
+            "revision": asked.get("revision"), "note": "by a fact", "hash": asked.get("hash", ""),
+            "declared": asked.get("declared", "")})
+
+    def refused(got):
+        """Whether publishing was refused with not-offered at the start and at the wait."""
+        status, why = got
+        problems = found(said(said(why).get("values")).get("problems"))
+        return (status, said(why).get("error")) == (422, "problems") and NOT_SENT <= {(p, c) for _, p, c in problems}
+
+    offered_now = offered_facts()
+    t.holds("the palette offers no fact of the last release's catalog", offered_now == [], offered_now)
+    status, made = ask("POST", "/automations", {"title": "retry what failed", "key": "retry-failed"})
+    if status != 201:
+        raise Stopped(f"no automation was made: {status} {made}")
+    name = made["name"]
+    status, draft = ask("PUT", f"/automations/{name}/draft", {"revision": made["revision"], "code": code})
+    problems = {(p, c) for _, p, c in found(said(draft).get("problems"))}
+    t.holds("a flow by a fact it has not: the draft is kept, and says not-offered at its start and its wait",
+            status == 200 and NOT_SENT <= problems, (status, draft))
+    got = publish(name)
+    t.holds("publishing it is refused with not-offered", refused(got), got)
+
+    # a catalog that declared the fact, for the approval
+    t.s.http("POST", "door", "/declare", {"facts": [DECLARED]}, token=None)
+    try:
+        t.s.wait("the palette offers the fact that is put into the descriptor", offered_facts, 120, 5)
+        status, published = publish(name)
+        t.holds("with a catalog that declares the fact the flow is published: the automation is on",
+                (status, said(published).get("state")) == (200, "on"), (status, published))
+    finally:
+        t.s.http("POST", "door", "/declare", {}, token=None)  # and the last release's again
+
+    def listed():
+        status, got = ask("GET", "/automations")
+        return got if status == 200 and FACT in got["factsAway"] else None
+
+    t.s.wait("the fact is away", listed, 90, 3)
+    t.s.wait("the palette offers no fact again", lambda: offered_facts() == [], 120, 5)
+    away = listed()
+    t.holds("the flow stands, and its fact is shown as away", away is not None and away["factsAway"] == [FACT]
+            and [a["state"] for a in away["automations"] if a["name"] == name] == ["on"], away)
+    status, page = ask("GET", f"/automations/{name}")
+    t.holds("its page is answered, and says on", (status, said(page).get("state")) == (200, "on"), (status, page))
+    status, draft = ask("PUT", f"/automations/{name}/draft",
+                        {"revision": said(page).get("revision"),
+                         "code": code.replace("title: retry what failed", "title: retry what has failed")})
+    got = publish(name)
+    t.holds("publishing another version is refused with not-offered", status == 200 and refused(got), (status, draft, got))
+
+    # a step fails once more, and nothing says so
+    before = t.failed_of(t.steps())
+    for item, step in before:
+        t.s.ask("mutation($id: ID!, $step: String!) { retryStep(itemId: $id, step: $step) { retried } }", id=item,
+                step=step)
+    t.failed_again(before)
+    status, runs = ask("GET", f"/automations/{name}/runs")
+    t.holds("a step ends, and nothing is started", status == 200 and said(runs).get("total") == 0, (status, runs))
+    ask.held()
+    t.notes.append("A flow by a fact with the last release's katalog-manager: publishing answers not-offered; approved "
+                   "while the fact was declared, its start is away, and no step that ends starts a run.")
 
 
 def portal(t, code, failed):

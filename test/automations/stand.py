@@ -49,7 +49,7 @@ class Stand(Containers):
             "PORTAL_ADMIN_CLIENTS": "admin,admin-two" + (",zaentrum-web" if self.page else ""),
             "PORTAL_KATALOG_MANAGER_URL": f"http://door:{self.PORTALS[name]}", "PORTAL_KATALOG_API_URL": "-",
             "PORTAL_AUTOMATIONS_ENABLED": str(not self.switched_off).lower(), "PORTAL_PUBLIC_URL": "http://platform.test",
-            "PORTAL_PASS_KEY_FILE": "/pass/key"}
+            "PORTAL_PASS_KEY_FILE": "/pass/key", "KAFKA_BROKERS": "kafka:9092"}  # where the facts are read
 
     def config(self):
         services = self.common_services()

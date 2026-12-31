@@ -10,7 +10,9 @@ Each portal-api has a port of its own, so that a line says which one called. On 
 "before" holds a request before the catalog has it, "after" holds its answer before the caller has it.
 
     POST /declare {"command": "<name>", "data": [...]}    from then on the catalog's descriptor declares that command's
-                                                          data so (without a command: as the catalog does)
+                                                          data so
+    POST /declare {"facts": [...]}                        from then on it declares those facts
+    POST /declare {}                                      from then on it is as the catalog has it
 """
 
 import gzip
@@ -22,6 +24,7 @@ import standin  # beside this file in the container
 
 PORTS = {9106: "portal-api", 9107: "portal-api-2"}
 CONTROL = 9099
+DESCRIPTOR = "/.well-known/zaentrum-capability-v2.json"
 TARGET = "katalog-manager:8080"
 
 lock, released = threading.Lock(), threading.Event()
@@ -42,12 +45,16 @@ def declared(value, said):
 
 def rewrite(request, heads, raw):
     said = state["declare"]
-    if not said or not request.path.startswith("/.well-known/"):
+    if not said or request.path != DESCRIPTOR:
         return heads, raw
     packed = raw[:2] == b"\x1f\x8b"
     descriptor = json.loads(gzip.decompress(raw) if packed else raw)
-    found = declared(descriptor, said)
-    print(f"door: {said['command']} declared otherwise at {found} place(s)", flush=True)
+    if "facts" in said:
+        descriptor["facts"] = said["facts"]
+        print(f"door: {len(said['facts'])} fact(s) declared", flush=True)
+    else:
+        found = declared(descriptor, said)
+        print(f"door: {said['command']} declared otherwise at {found} place(s)", flush=True)
     return [(k, v) for k, v in heads if k.lower() != "content-encoding"], json.dumps(descriptor).encode()
 
 
@@ -78,7 +85,7 @@ class Control(standin.Quiet):
             if self.path == "/arm":
                 state["armed"] = said
             elif self.path == "/declare":
-                state["declare"] = said if said.get("command") else None
+                state["declare"] = said or None
             else:
                 state["drop"] = bool(said.get("drop"))
                 state["armed"] = None

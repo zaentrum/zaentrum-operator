@@ -1,0 +1,89 @@
+# What failed is tried again, once an admin says so.
+flow: 1
+title: retry what failed
+runs:
+  at-once: 10
+parameters:
+  - name: answer-within
+    label: answer within
+    type: duration
+    default: 30m
+  - name: done-within
+    label: done within
+    type: duration
+    default: 10m
+
+starts:
+  - id: failed
+    kind: fact
+    fact: catalog.step.ended
+    where:
+      outcome: failed
+    next: asked
+
+steps:
+  - id: asked
+    kind: ask
+    title: try again
+    show:
+      "title": "{start.itemId}"
+      "step": "{start.step}"
+    limit: "{setting.answer-within}"
+    yes: again
+    no: left
+    late: unanswered
+
+  - id: again
+    kind: action
+    command: catalog retry
+    with:
+      id: "{start.itemId}"
+      step: "{start.step}"
+    next: ran
+
+  - id: ran
+    kind: wait
+    fact: catalog.step.ended
+    where:
+      itemId: "{start.itemId}"
+    limit: "{setting.done-within}"
+    next: told
+    late: silent
+
+  - id: told
+    kind: tell
+    title: tried again
+    show:
+      "step": "{ran.step}"
+      "outcome": "{ran.outcome}"
+
+  - id: left
+    kind: tell
+    title: left as it is
+    show:
+      "title": "{start.itemId}"
+      "step": "{start.step}"
+
+  - id: unanswered
+    kind: tell
+    title: nobody answered
+    show:
+      "title": "{start.itemId}"
+      "step": "{start.step}"
+
+  - id: silent
+    kind: tell
+    title: no end of the step
+    show:
+      "title": "{start.itemId}"
+      "step": "{start.step}"
+
+layout:
+  failed: [0, 0]
+  asked: [216, 0]
+  again: [432, 0]
+  ran: [648, 0]
+  told: [864, 0]
+  silent: [864, 120]
+  left: [432, 120]
+  unanswered: [432, 240]
